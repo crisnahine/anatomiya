@@ -20,6 +20,7 @@ import {
   dependencyProblems,
   factsProblems,
   findingPaths,
+  namesTheProbe,
   overviewProblems,
   parseArgs,
   probeBody,
@@ -42,7 +43,7 @@ import { semanticCell } from "../scripts/cells.mjs";
 const SCAN = [
   "252 files, 32 areas, 517ms, root /tmp/e2e/errbit",
   "0 of 71 claims stated, they print as counts",
-  "layout: 7 roots, 7 folded, tests: 100 rspec under spec; roster lines: 0 areas with imports, 0 with reuse",
+  "layout: 7 roots, 7 folded, tests: 100 rspec under spec; roster lines: 0 areas with imports, 0 with reuse, 0 with calls elsewhere",
   "baseline 4bd14f9f, 0 files changed since the pin (measured against origin/HEAD)",
   "9 files in no area: at the repository root, under the per-directory floor, or under a name no glob can spell",
   "wrote 33 files",
@@ -58,7 +59,7 @@ const RECORD = {
   durationMs: 517,
   root: "/tmp/e2e/errbit",
   claims: { stated: 0, matchingDefault: 0, total: 71 },
-  layoutLine: "layout: 7 roots, 7 folded, tests: 100 rspec under spec; roster lines: 0 areas with imports, 0 with reuse",
+  layoutLine: "layout: 7 roots, 7 folded, tests: 100 rspec under spec; roster lines: 0 areas with imports, 0 with reuse, 0 with calls elsewhere",
   baseline: { status: "ok", sha: "4bd14f9f0000000000000000000000000000abcd", drift: 0, baseRef: null, countsOnly: false },
   wrote: 33,
 };
@@ -280,6 +281,16 @@ test("a tree-sitter base row gets a class that inherits something the repository
     const read = await parseTreeFile(plan.body, plan.path, lang);
     assert.deepEqual((read.hits.class_inherits ?? []).map((h) => h.class), ["NotTheBase"], lang);
   }
+});
+
+test("the probe is of the kind of file the row was learned over, and only that row's finding answers it", () => {
+  const mixed = (learnedKind) => ({ ...rubyArea([dim("file_naming_case", { learnedKind })]), kinds: { exts: [[".sh", 40], [".c", 30], [".ts", 20]] } });
+  const pathFor = (kind) => probePlan({ areas: [mixed(kind)] }).path;
+  assert.deepEqual([pathFor("module"), pathFor("text shell"), pathFor("text c")], ["app/models/ZzProbeFile.ts", "app/models/ZzProbeFile.sh", "app/models/ZzProbeFile.c"]);
+
+  const plan = probePlan({ areas: [mixed("module")] });
+  const found = (dimension) => namesTheProbe({ findings: [{ path: plan.path, dimension }] }, plan);
+  assert.deepEqual([found("file_opening"), found("file_naming_case"), namesTheProbe({ findings: [] }, null)], [false, true, false]);
 });
 
 test("a row the map suppressed states nothing, so there is nothing to break", () => {
@@ -718,6 +729,17 @@ test("a probe in each of the seven languages is a file its own grammar reads who
   assert.equal(probeBody(".rs", "extends_base"), null);
 });
 
+test("a probe in a language read lexically is a comment in its own marker", async () => {
+  const { readDefinitions } = await import("../plugins/anatomiya/lib/lexical-read.mjs");
+  const { declOf, hostedBy, lexicalFactsOf } = await import("../plugins/anatomiya/lib/langs.mjs");
+  for (const id of hostedBy("lexical")) {
+    const { code, definitions } = readDefinitions(probeBody(`.${declOf(id).scratchExt}`, "file_naming_case"), id, lexicalFactsOf(id));
+    assert.deepEqual([definitions, /[a-z]/i.test(code)], [[], false], id);
+  }
+  assert.equal(probeBody(".swift", "file_naming_case"), "// e2e probe\n");
+  assert.equal(probeBody(".sh", "file_naming_case"), "# e2e probe\n");
+});
+
 test("the JavaScript and Ruby probes are the bodies they always were", () => {
   assert.equal(probeBody(".ts", "file_naming_case"), "// e2e probe\n");
   assert.equal(probeBody(".vue", "file_naming_case"), "// e2e probe\n");
@@ -744,7 +766,7 @@ test("where no naming or base row is stated, the probe breaks a row its language
   };
   for (const [lang, ext] of Object.entries(SEVEN_EXT)) {
     for (const key of ["public_doc_comment", "declared_return_type", "caught_error_used", "logger_over_print"]) {
-      const { langs, claim, counterClaim } = rowByKey(key);
+      const { langs, claim, counterClaim, counterUnjudged } = rowByKey(key);
       const stated = probePlan({ areas: [areaOf(ext, [row(key)])] });
       if (!langs.includes(lang)) {
         assert.equal(stated, null, `${key} is never asked of ${lang}`);
@@ -755,9 +777,26 @@ test("where no naming or base row is stated, the probe breaks a row its language
       assert.deepEqual(await sitesOf(stated, lang, key), [false], `${lang} ${key}`);
       if (typeof counterClaim !== "string") continue;
       const other = probePlan({ areas: [areaOf(ext, [inverse(key, counterClaim)])] });
+      if (counterUnjudged) {
+        assert.equal(other, null, `the check holds nobody to the inverse of ${key}`);
+        continue;
+      }
       assert.deepEqual([other.dimension, other.learned], [key, counterClaim]);
       assert.deepEqual(await sitesOf(other, lang, key), [true], `${lang} ${key}, the inverse`);
     }
+  }
+});
+
+test("the doc row of a language read lexically is broken by an undocumented function, and by nothing where the area states the inverse", async () => {
+  const { parseLexicalFile } = await import("../plugins/anatomiya/lib/lexical-file.mjs");
+  const { rowByKey } = await import("../plugins/anatomiya/lib/registry.mjs");
+  const { claim, counterClaim } = rowByKey("function_doc_comment");
+  for (const [lang, ext] of [["c", ".c"], ["cpp", ".cc"], ["dart", ".dart"], ["lua", ".lua"], ["shell", ".sh"], ["swift", ".swift"]]) {
+    const plan = probePlan({ areas: [areaOf(ext, [row("function_doc_comment")])] });
+    assert.deepEqual([plan.dimension, plan.learned], ["function_doc_comment", claim], ext);
+    const { hits } = parseLexicalFile(plan.body, plan.path, lang);
+    assert.deepEqual(hits.function_doc_comment.map((h) => h.conforming), [false], `${ext}: ${JSON.stringify(plan.body)}`);
+    assert.equal(probePlan({ areas: [areaOf(ext, [inverse("function_doc_comment", counterClaim)])] }), null, ext);
   }
 });
 

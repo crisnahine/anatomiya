@@ -276,6 +276,12 @@ export function isWholeArea(a) {
     && a.dimensions.every(isWholeSlot);
 }
 
+/**
+ * Whether an area has anything to write a file for: a row that was counted, or a line of what the rest of the
+ * repository takes from it and what it calls elsewhere, which a language with no row to its name still has.
+ */
+export const hasBody = (area) => area.dimensions.length > 0 || area.reused?.length > 0 || area.called?.length > 0;
+
 function isWholeSlot(d) {
   return isPlain(d)
     && typeof d.key === "string"

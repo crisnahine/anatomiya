@@ -50,7 +50,7 @@ const OPTIONAL = {
 };
 
 /**
- * The node this process runs on, probed first and deliberately not an engine.
+ * What everything here runs on, probed first and deliberately not engines.
  *
  * Both manifests declare it in `engines`, and nothing enforces that for a
  * plugin: Claude Code's own installer needs no Node, so the `node` on a user's
@@ -58,6 +58,10 @@ const OPTIONAL = {
  * engine ok, and the scan then died with `Map.groupBy is not a function`, which
  * names neither Node nor a fix. The floor is the manifests' number, and a test
  * holds the three together.
+ *
+ * Every command reads the repository through git, and each refuses without one
+ * in a sentence of its own, so a report that names no git sends a reader to the
+ * engines, which are fine. An older git costs one kind of claim and no command.
  */
 const RUNTIME = {
   node: {
@@ -66,11 +70,16 @@ const RUNTIME = {
     floor: NODE_FLOOR,
     remedy: NODE_REMEDY,
   },
+  git: {
+    id: "git",
+    host: "git",
+    remedy: "install git 2.31 or newer and put it first on PATH",
+  },
 };
 
 const PROBES = { ...RUNTIME, ...ENGINES, ...OPTIONAL };
 
-/** Everything a readiness report asks about: the node it runs on, the engines, then the checker beside them. */
+/** Everything a readiness report asks about: the node it runs on, git, the engines, then the checker beside them. */
 export const PROBE_IDS = Object.freeze(Object.keys(PROBES));
 
 /**
@@ -130,6 +139,9 @@ export function pluginRoot() {
 
 /** The version this build's own manifest states, or null where it cannot be read: what a stamp means by "this build". */
 export const buildVersion = () => manifestVersion(pluginRoot());
+
+/** This plugin and its version, as `--version` prints it and a doctor's report opens. */
+export const versionLine = () => `anatomiya ${buildVersion() ?? "no version"}`;
 
 /** The declaration behind an engine name. An unknown name is a bug, so it says so. */
 function probeFor(id) {
@@ -221,6 +233,9 @@ export async function readiness({ engines = Object.keys(ENGINES), timeoutMs = 5_
   for (const id of engines) {
     const engine = probeFor(id);
     if (engine.host === "runtime") rows.push(probeRuntime(engine));
+    else if (engine.host === "git") rows.push(await probeGit(engine, { timeoutMs, env }));
+    // The plugin's own code: this module loading from beside it is the whole answer.
+    else if (engine.host === "plugin") rows.push(row(engine, { present: true, version: engine.version, ok: true }));
     else if (engine.host === "node") rows.push(...(await probeNode(engine)));
     else rows.push(await probeInterpreter(engine, { timeoutMs, env }));
   }
@@ -266,6 +281,15 @@ function probeRuntime(engine) {
     return row(engine, { present: true, version, reason: `${engine.id} ${version} is older than the ${engine.floor} this runs on` });
   }
   return row(engine, { present: true, version, ok: true });
+}
+
+/** The git on PATH. Loaded when the probe runs, for the reason `BRIDGES` is. */
+async function probeGit(engine, { timeoutMs, env }) {
+  const { GIT_FLOOR, gitVersion } = await import("./git.mjs");
+  const { version, old, absent, said } = await gitVersion({ timeout: timeoutMs, env });
+  if (absent) return row(engine, { present: false, reason: "every command reads the repository through it" });
+  if (version === null) return row(engine, { present: true, reason: `git does not run: ${said}`, remedy: "make `git --version` run first, then check again" });
+  return row(engine, old ? { present: true, version, reason: `older than ${GIT_FLOOR}, so no scan can say what ships together` } : { present: true, version, ok: true });
 }
 
 /** What a row is called wherever one is printed: an extra by its module, an engine by its own name. */

@@ -12,10 +12,10 @@ test("blanked text keeps its length in UTF-16 units and every line break where i
   assert.equal(blank(""), "");
 });
 
-test("both parser children blank through the one definition, which imports nothing", () => {
+test("both parser children and the text reader blank through the one definition, which imports nothing", () => {
   const src = (name) => readFileSync(join(ANATOMIYA, "lib", name), "utf8");
   assert.equal(/^\s*import[\s("'{*]|\brequire\s*\(/m.test(src("blank.mjs")), false);
-  for (const name of ["csharp-directives.mjs", "script-blocks.mjs"]) {
+  for (const name of ["csharp-directives.mjs", "script-blocks.mjs", "lexical-mask.mjs"]) {
     assert.match(src(name), /^import \{ blank \} from "\.\/blank\.mjs";$/m, name);
     assert.equal(src(name).includes("[^\\n\\r]"), false, `${name} spells the pattern again`);
   }

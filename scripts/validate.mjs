@@ -633,11 +633,20 @@ function hookProblems(root, pluginRoot, readJson, { required, at: named = [] }) 
     return problems;
   }
 
-  for (const { at, declared } of present) {
+  for (const { path, at, declared } of present) {
     if (!declared || !isObject(declared.hooks)) continue;
-    problems.push(...eventProblems(pluginRoot, at, declared.hooks));
+    problems.push(...eventProblems(pluginRoot, at, declared.hooks), ...moduleProblems(pluginRoot, path, at, declared.modules));
   }
   return problems;
+}
+
+/** The code file a declaration names to run inside Claude Code, which loads one and no more, named from beside the declaration. */
+function moduleProblems(pluginRoot, path, at, modules) {
+  if (modules === undefined) return [];
+  if (!Array.isArray(modules) || modules.length !== 1 || typeof modules[0] !== "string") return [`${at} modules is not a list of one path`];
+  const held = resolve(dirname(path), modules[0]);
+  if (relative(pluginRoot, held).startsWith("..")) return [`${at} modules names ${modules[0]}, which is outside that plugin`];
+  return existsSync(held) ? [] : [`${at} modules names ${modules[0]}, which that plugin does not ship`];
 }
 
 /** What one declaration's events run, and whether this plugin ships it. */

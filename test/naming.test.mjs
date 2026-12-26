@@ -1571,11 +1571,38 @@ test("a superclass written relative to its enclosing namespace is the class it r
     false,
     "a different name is a different class however it is nested"
   );
+  assert.equal(sameConstant("V1::BaseController", "Api::V1::BaseController", ["Api::V1", "Api"]), true, "scoped in part, it is looked up the same way");
+  assert.equal(sameConstant("V1::BaseController", "Api::V1::BaseController", ["Admin"]), false);
   assert.equal(
     sameConstant("Api::V1::PhoneApp::BaseController", "Api::V1::BaseController", ["Api::V1"]),
     false,
     "a scoped name already says which class it means"
   );
+});
+
+test("every spelling of a class the area declares is that class, and the base itself is no site of its row", async () => {
+  // administrate's `lib/administrate/field`: three spellings of one base, and fields that arrive through another field.
+  const { reduceArea } = await import("../plugins/anatomiya/lib/reduce.mjs");
+  const nesting = ["Administrate::Field", "Administrate"];
+  const slotOf = (classes, frame = nesting) => {
+    const files = Object.keys(classes).map((name) => ({ rel: `lib/field/${name}.rb`, lang: "ruby" }));
+    const parsed = Object.entries(classes).map(([name, base]) => ({
+      rel: `lib/field/${name}.rb`,
+      ok: true,
+      hits: { class_base: [{ conforming: false, ...(base === null ? {} : { class: base }), self: `${frame[0]}::${name}`, nesting: frame, where: name }] },
+    }));
+    return reduceArea({ langs: ["ruby"], files }, parsed).find((d) => d.key === "class_base");
+  };
+  const slot = slotOf({ Base: null, Date: "Base", Url: "Field::Base", Email: "Field::Base", Text: "Administrate::Field::Base", Associative: "Base", HasMany: "Associative", Odd: "Struct" });
+  assert.equal(slot.learned, "Administrate::Field::Base");
+  assert.equal(slot.candidates, 7);
+  assert.equal(slot.conforming, 6);
+  assert.deepEqual(slot.exceptions.map((e) => e.path), ["lib/field/Odd.rb"]);
+  assert.ok(slot.reaches.includes("Administrate::Field::HasMany") && !slot.reaches.includes("Administrate::Field::Odd"), JSON.stringify(slot.reaches));
+  // A base declared in another area keeps the name this one writes.
+  assert.equal(slotOf({ Date: "Base", Url: "Base", Text: "Struct" }).learned, "Base");
+  // The class being declared is not in scope of its own superclass: `Field::Base < Base` names the one outside.
+  assert.equal(slotOf({ Base: "Base", Date: "Page::Base", Url: "Page::Base" }).learned, "Page::Base");
 });
 
 test("a controller area counts the relative and the scoped spelling as one base", async () => {
@@ -1698,8 +1725,52 @@ test("the filename row asks none of the seven tree-sitter languages", async () =
   const { rowByKey } = await import("../plugins/anatomiya/lib/registry.mjs");
   const { LANGUAGES } = await import("../plugins/anatomiya/lib/langs.mjs");
   const row = rowByKey("file_naming_case");
-  assert.deepEqual(row.langs, ["js", "jsx", "ruby", "vue", "svelte"]);
+  // The seven read lexically cleared the bar the others missed, each on its own repositories.
+  assert.deepEqual(row.langs, ["js", "jsx", "ruby", "vue", "svelte", "c", "cpp", "julia", "lua", "perl", "r", "shell"]);
   for (const { id } of LANGUAGES.filter((l) => l.engine === "tree-sitter")) assert.equal(row.langs.includes(id), false, id);
+});
+
+test("a name a tool reads whole is nobody's choice of casing", async () => {
+  const { classifyBasename, namesASite } = await import("../plugins/anatomiya/lib/dimensions-naming.mjs");
+  for (const rel of ["src/CMakeLists.txt", "Makefile.PL"]) assert.deepEqual([classifyBasename(rel), namesASite(rel, {})], [null, false], rel);
+  assert.deepEqual([classifyBasename("lib/ReadName.pl"), namesASite("lib/ReadName.pl", {})], ["PascalCase", true]);
+  // Perl finds `Mojo::JSON` by the name `JSON.pm`, and a runner finds a test by its suffix.
+  assert.deepEqual([namesASite("lib/Mojo/JSON.pm", { asText: "perl" }), namesASite("src/DEBUG.ts", { jsx: false })], [false, true]);
+  assert.deepEqual(["spec/latency_spec.lua", "spec/slow-start_spec.lua", "spec/slow_start_spec.rb", "bin/run-tests.sh"].map(classifyBasename), [null, "kebab-case", "snake_case", "kebab-case"]);
+  assert.deepEqual(["test/test_mutex.c", "test/test-mutex.c", "test/test_mutex_pool.c"].map(classifyBasename), ["snake_case", "kebab-case", "snake_case"], "in C the prefix is the repository's own");
+  assert.deepEqual(["tests/testthat/test-read_table.R", "tests/testthat/test-mutex.R"].map(classifyBasename), ["snake_case", null], "in R it is the tool's");
+});
+
+test("files read as text and files a parser reads each learn a casing of their own, and the claim says which it is of", async () => {
+  const { askedScope, reduceArea } = await import("../plugins/anatomiya/lib/reduce.mjs");
+  const { parseLexicalFile } = await import("../plugins/anatomiya/lib/lexical-file.mjs");
+  const modules = ["UserCard.js", "OrderList.js", "DataTable.js", "FormInput.js", "NavBar.js"];
+  const scripts = ["gen-fixtures.sh", "run-tests.sh", "build-all.sh"];
+  const LANG = { sh: "shell", c: "c", h: "c", cpp: "cpp", js: "js" };
+  const slotOf = (names) => {
+    const files = names.map((n) => ({ rel: `src/${n}`, lang: LANG[n.split(".").at(-1)] }));
+    const facetsOf = ({ rel, lang }) => (lang === "js" ? { jsx: false } : parseLexicalFile("a\n", rel, lang).facets);
+    const parsed = files.map((f) => ({ rel: f.rel, ok: true, hits: {}, facets: facetsOf(f) }));
+    const langs = [...new Set(files.map((f) => f.lang))];
+    const slot = reduceArea({ langs, files }, parsed).find((d) => d.key === "file_naming_case");
+    const languages = {
+      extsByLang: Object.fromEntries(langs.map((l) => [l, [l === "shell" ? ".sh" : `.${l}`]])),
+      filesByLang: Object.fromEntries(langs.map((l) => [l, files.filter((f) => f.lang === l).length])),
+    };
+    return [slot.claim, slot.conforming, slot.candidates, slot.learnedKind, askedScope(languages, slot)];
+  };
+  assert.deepEqual(slotOf([...modules, ...scripts]), ["files here are named PascalCase", 5, 5, "module", [".js"]]);
+  assert.deepEqual(slotOf([...modules.slice(0, 1), ...scripts]), ["files here are named kebab-case", 3, 3, "text shell", null], "one module is too few to name");
+  const sources = ["read_name.c", "read_name.h", "write_name.c", "open_file.c"];
+  assert.deepEqual(slotOf([...sources, ...scripts]), ["files here are named snake_case", 4, 4, "text c", [".c", ".h"]], "a script beside C files is named by its own habit");
+  const both = ["read_name.cpp", "read_name.h", "write_name.cpp", "write_name.h"];
+  assert.deepEqual(slotOf(both).slice(0, 4), ["files here are named snake_case", 4, 4, "text c"], "C and C++ share one, `.h` being either");
+  // A `.h` is counted under C and learns under Objective-C where its text is that.
+  const headers = ["RedButton.h", "BigLabel.h", "FastLoader.h"];
+  const parsed = headers.map((n) => ({ rel: `src/${n}`, ok: true, hits: {}, facets: { asText: "objectivec" } }));
+  const slot = reduceArea({ langs: ["c"], files: headers.map((n) => ({ rel: `src/${n}`, lang: "c" })) }, parsed).find((d) => d.key === "file_naming_case");
+  assert.deepEqual([slot.claim, slot.learnedKind, askedScope({ extsByLang: { c: [".h"] }, filesByLang: { c: 3 } }, slot)], ["files here are named PascalCase", "text objectivec", null]);
+  assert.deepEqual(askedScope({ extsByLang: { c: [".c", ".h"] }, filesByLang: { c: 6 } }, slot), [".h"], "the .c files beside them were never asked");
 });
 
 /* --- URL path segments --- */
@@ -2034,4 +2105,21 @@ test("the classes a word may spell are the ones the rows declare: every answer o
     assert.ok(Array.isArray(row.classes) && row.classes.length > 0, row.key);
     if (/_case$/.test(row.key)) assert.deepEqual(row.classes, CLASSES, row.key);
   }
+});
+
+/* --- a class the language already fixes --- */
+
+test("an area named the way its language's guide says gets no record of it, and one that departs does", async () => {
+  const { reduceArea } = await import("../plugins/anatomiya/lib/reduce.mjs");
+  const learned = (lang, ext, classes) => {
+    const parsed = classes.map((cls, i) => ({ rel: `src/f${i}${ext}`, ok: true, hits: { callable_naming_case: sites(cls, 10) } }));
+    const area = { id: "src", path: "src", files: parsed.map((f) => ({ rel: f.rel, lang })), langs: [lang], exts: { [ext]: parsed.length } };
+    return reduceArea(area, parsed).find((d) => d.key === "callable_naming_case")?.claim;
+  };
+  const [snake, camel] = ["snake_case", "camelCase"];
+
+  assert.equal(learned("python", ".py", [snake, snake, camel]), undefined);
+  assert.equal(learned("python", ".py", [camel, camel, snake]), "functions are named camelCase");
+  assert.equal(learned("php", ".php", [camel, camel, camel]), undefined);
+  assert.equal(learned("php", ".php", [snake, snake, camel]), "functions are named snake_case");
 });

@@ -13,7 +13,7 @@ place of `docs/adr/`.
   `docs/adr/`; every decision that would be an ADR elsewhere is a row here. Read the sections that touch
   the area you are about to work in.
 - **`docs/decisions/<id>.md`**, one file per row, holding the row's full text. Open the files of the
-  rows your work touches. Do not read the directory whole: it is about 800 KB.
+  rows your work touches. Do not read the directory whole: it is about 1.1 MB.
 - **`docs/how-it-works.md`**, the mechanical walkthrough of the pipeline. Useful when a decision row's
   `Why` assumes you know the stage it names.
 
@@ -81,7 +81,7 @@ honours **is** a defect, and worth surfacing.
 │   ├── decisions/      ← one file per row: its Decision, Why and Status
 │   └── agents/         ← this directory: how skills read the repo
 ├── plugins/
-│   └── anatomiya/      ← bin/, lib/, commands/, hooks/
+│   └── anatomiya/      ← bin/, lib/, commands/, hooks/, grammars/
 ├── scripts/
 └── test/
 ```

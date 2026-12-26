@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { parseSync } from "oxc-parser";
 
 import { asks, walk, collectHits, FILE_FIELDS, fileContext, fromVisitor, whereOf } from "../plugins/anatomiya/lib/walk.mjs";
 import { doublingRatio, LINEAR } from "./growth.mjs";
+import { hitsOf } from "./hits.mjs";
 
 const { program } = parseSync(
   "f.ts",
@@ -45,6 +47,28 @@ const asVisitors = [
   { key: "identifiers", visitor: identifiers },
   { key: "program", run: program1 },
 ];
+
+test("the parser is loaded by the first walk, not by a process that only imports this module", () => {
+  // The workers of the other engines import it and walk no oxc program, and each paid for the native binding.
+  // In a child, so what loads the parser is this module alone.
+  const url = new URL("../plugins/anatomiya/lib/walk.mjs", import.meta.url).href;
+  const script = `
+    import Module from "node:module";
+    const real = Module._load;
+    let loads = 0;
+    Module._load = (name, ...rest) => { if (name === "oxc-parser") loads++; return real(name, ...rest); };
+    const { walk } = await import(${JSON.stringify(url)});
+    const imported = loads;
+    // A key the parser's table does not list for this type holds no child, so a walk past the table would visit it.
+    const program = { type: "Program", body: [], comments: [{ type: "Line" }] };
+    const seen = [];
+    for (let i = 0; i < 2; i++) walk(program, (node) => void seen.push(node.type));
+    process.stdout.write(JSON.stringify({ imported, loads, seen }));
+  `;
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 8000 });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), { imported: 0, loads: 1, seen: ["Program", "Program"] });
+});
 
 test("visitor rows beside a run row produce exactly what three run rows do", () => {
   const expected = collectHits(program, asRuns);
@@ -105,6 +129,27 @@ test("a throw while making a visitor or in its done costs that row only", () => 
     { key: "done", visitor: throwsDone },
   ]);
   assert.deepEqual(hits, collectHits(program, asRuns));
+});
+
+test("each row a throw costs its sites is named with what it threw, wherever it threw", () => {
+  const boom = (at) => () => { throw new TypeError(`no ${at}`); };
+  const rows = [
+    { key: "run", run: boom("run") },
+    { key: "making", visitor: boom("making") },
+    { key: "node", visitor: () => ({ node: boom("node") }) },
+    { key: "done", visitor: () => ({ node() {}, done: boom("done") }) },
+    ...asVisitors,
+  ];
+  const threw = [];
+  assert.deepEqual(collectHits(program, rows, {}, { threw }), collectHits(program, asRuns));
+  assert.deepEqual(threw, [["run", "no run"], ["making", "no making"], ["node", "no node"], ["done", "no done"]]);
+
+  const walked = [];
+  const rider = { node() {} };
+  collectHits(program, asVisitors, {}, { walker: boom("walk"), also: [rider], threw: walked });
+  assert.deepEqual(walked, asVisitors.filter((d) => d.visitor).map((d) => [d.key, "no walk"]), "a walk's own throw costs every row on it, and the rider is no row");
+
+  assert.throws(() => hitsOf({ key: "run", langs: ["js"], run: boom("run") }, program), /the row run threw: no run/, "a row's own test fails on the slip itself");
 });
 
 test("a walk that throws costs the visitor rows their sites, never the run rows or the caller", () => {

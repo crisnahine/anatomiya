@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { commentAbove, docLine, lineAt, lineStarts, paramsText } from "../plugins/anatomiya/lib/symbols.mjs";
+import { commentAbove, docLine, lineAt, lineStarts, paramsText, wordOf } from "../plugins/anatomiya/lib/symbols.mjs";
 import { parseFile } from "../plugins/anatomiya/lib/parse-file.mjs";
 import { parseTreeFile } from "../plugins/anatomiya/lib/tree-sitter-file.mjs";
 import { parseRuby } from "../plugins/anatomiya/lib/ruby.mjs";
@@ -39,11 +39,33 @@ test("a doc comment is cut to its first sentence, without markers, tags or pragm
   assert.equal(docLine("# frozen_string_literal: true"), null);
   assert.equal(docLine("// @ts-ignore"), null);
   assert.equal(docLine(null), null);
-  assert.equal(docLine(`// ${"word ".repeat(40)}`).length, 60);
+  assert.equal(docLine(`// ${"word ".repeat(40)}`).length, 100);
   // A docstring in single quotes, and one with a prefix, are read without them.
   assert.equal(docLine('"Single quoted doc."'), "Single quoted doc.");
   assert.equal(docLine('R"""Raw doc. More."""'), "Raw doc.");
   assert.equal(docLine("u'''Unicode doc.'''"), "Unicode doc.");
+});
+
+test("a docstring line that opens with a Sphinx role goes on with the sentence, and a field list ends it", () => {
+  assert.equal(docLine('"""Serialize the given arguments as JSON, and return a\n:class:`~flask.Response` object.\n"""'), "Serialize the given arguments as JSON, and return a :class:`~flask.Response` object.");
+  assert.equal(docLine('"""Wrap\n:py:func:`open` for a path"""'), "Wrap :py:func:`open` for a path");
+  for (const field of [":param x: the path", ":return: a file", ":raises OSError: when it is gone", ":type x: `str`"]) assert.equal(docLine(`"""Open a path\n${field}"""`), "Open a path", field);
+});
+
+test("a comment written to a tool documents nothing, and a sentence that opens with the tool's name does", () => {
+  for (const line of [
+    "# shellcheck disable=SC2034", "// clang-format off", "// NOLINT(readability)", "# hlint ignore", "// spellchecker:disable", "// spell-checker:ignore teh", "// cspell:words foo", "// swift-format-ignore: NoLeadingUnderscores", "// solhint-disable-next-line no-inline-assembly",
+    "// MARK: - Views", "// ignore: unused_element", "# vim: ft=bash", "# coding: utf-8", "// swift-tools-version:5.9", "# requires -Version 7", "# syntax=docker/dockerfile:1",
+  ]) assert.equal(docLine(line), null, line);
+  for (const said of [
+    "ShellCheck the script a job runs.", "clang-format the given file in place.", "Hlint runner used by CI.", "Spellchecker: finds typos in a document.",
+    "Mark: moves the cursor to the saved spot.", "Ignore: files the index already holds.", "Encoding: the charset a page is sent in.", "Ex: one of many.",
+  ]) assert.equal(docLine(`// ${said}`), said);
+});
+
+test("a name of more than four parts keeps the one that says whose it is and the last three", () => {
+  assert.equal(wordOf(["App", "One", "Two", "Three"]), "App.One.Two.Three");
+  assert.equal(wordOf(["App", "One", "Two", "Three", "Four"]), "App.Two.Three.Four");
 });
 
 test("an inner doc comment documents the module it sits in, not the item below it", () => {
@@ -105,13 +127,79 @@ test("a function a class field holds is a method of the class, and a field holdi
   ]);
 });
 
-test("CommonJS: a function assigned to exports is a definition, and one assigned elsewhere is not", async () => {
-  const source = "// Strips it.\nexports.unIndent = function (s) {};\nmodule.exports.trim = (s) => s;\nfoo.bar = function () {};\nmodule.exports = {};\n";
-  const r = await parseFile(source, "lib/a.js", "js");
-  assert.deepEqual(r.facets.symbols, [
+const symbolsIn = async (source, rel, lang = "js") => (await parseFile(source, rel, lang)).facets.symbols ?? [];
+
+test("a class's overload signatures are each listed, as the method they head is", async () => {
+  const source = "export class Bus {\n  on(name: string): void;\n  on(name: string, then?: () => void) {}\n}\n";
+  assert.deepEqual((await symbolsIn(source, "src/bus.ts")).map(([name, kind, line]) => [name, kind, line]), [["Bus", "class", 1], ["on", "method", 2], ["on", "method", 3]]);
+});
+
+test("a function assigned to exports is a definition, one assigned to an object is its method, and a module's whole export has no name", async () => {
+  const source = [
+    "// Strips it.",
+    "exports.unIndent = function (s) {};",
+    "module.exports.trim = (s) => s;",
+    "/** Sends JSON. */",
+    "res.json = function json(obj) {};",
+    "View.prototype.lookup = function (name) {};",
+    "$.fn.modal = (options) => options;",
+    "/** Sets a header. */",
+    "res.set =",
+    "res.header = function (field, value) {};",
+    "module.exports = function (app) {};",
+    "module.exports = {};",
+    "exports.limit = 3;",
+    "res[key] = function () {};",
+    "function wire() { res.later = function () {}; }",
+  ].join("\n");
+  assert.deepEqual(await symbolsIn(source, "lib/a.js"), [
     ["unIndent", "fn", 2, null, "(s)", "Strips it."],
     ["trim", "fn", 3, null, "(s)", null],
+    ["json", "method", 5, "res", "(obj)", "Sends JSON."],
+    ["lookup", "method", 6, "View", "(name)", null],
+    ["modal", "method", 7, "$.fn", "(options)", null],
+    ["set", "method", 9, "res", "(field, value)", "Sets a header."],
+    ["header", "method", 10, "res", "(field, value)", "Sets a header."],
+    ["wire", "fn", 15, null, "()", null],
   ]);
+});
+
+test("a function handed to the call that wraps it is a definition, with what it takes where it is the first argument", async () => {
+  const source = [
+    "// A button.",
+    "export const IconButton = React.forwardRef(({ size }, ref) => null);",
+    "export const Row = memo(RowInner, (prev, next) => prev === next);",
+    "export const submitNote = createThunk('note/submit', async (note) => note);",
+    "export const Menu = Object.assign(memo((props) => null), { Item });",
+    "export const Page = lazy(() => import('./Page'));",
+    "export const typed = debounce((text) => text, 300) as Typed;",
+    "exports.onCall = wrap((data) => data);",
+    "class Panel { onScroll = throttle((event) => event); size = compute(3); }",
+  ].join("\n");
+  assert.deepEqual(await symbolsIn(source, "src/a.tsx"), [
+    ["IconButton", "fn", 2, null, "({ size }, ref)", "A button."],
+    ["Row", "fn", 3, null, null, null],
+    ["submitNote", "fn", 4, null, null, null],
+    ["Menu", "fn", 5, null, "(props)", null],
+    ["Page", "fn", 6, null, null, null],
+    ["typed", "fn", 7, null, "(text)", null],
+    ["onCall", "fn", 8, null, "(data)", null],
+    ["Panel", "class", 9, null, null, null],
+    ["onScroll", "method", 9, "Panel", "(event)", null],
+  ]);
+});
+
+test("a call that hands back a value defines no function, whatever callback it is given", async () => {
+  const values = [
+    "files.filter((f) => f.ok)", "Object.fromEntries(rows.map((r) => [r.id, r]))", "z.string().refine((s) => s !== '')", "z.custom((v) => v)", "yup.mixed().test('id', (v) => v)",
+    "vi.fn(() => 1)", "vi.hoisted(() => ({}))", "createServer((req, res) => res.end())", "createContext(() => {})", "new Option('-r').argParser((r) => r)", "useQuery(() => 1)", "load().then((r) => r)", "compute(3)", "Object.assign({}, (x) => x)",
+  ];
+  for (const value of values) assert.deepEqual(await symbolsIn(`export const held = ${value};\n`, "src/a.ts"), [], value);
+});
+
+test("in a component's script a call makes the state the markup reads, and a function written there is one", async () => {
+  const source = "<script>\nconst todos = createQuery(() => ({ key: 1 }));\nconst total = sum(() => 1);\nconst save = (row) => row;\n</script>\n";
+  assert.deepEqual(await symbolsIn(source, "src/A.svelte", "svelte"), [["save", "fn", 4, null, "(row)", null]]);
 });
 
 test("a component's script block is indexed at the lines of the file", async () => {

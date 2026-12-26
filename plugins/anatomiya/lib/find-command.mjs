@@ -25,12 +25,12 @@ export async function runFind(cwd, words) {
   if (index === null) {
     const line = indexRefused(root)
       ? "The last scan could not write a code index: it was past the size a scan writes, and another scan would not write one either."
-      : "No code index here yet: run `anatomiya scan` in this repository first.";
+      : "No code index here yet: run `/anatomiya:scan` in this repository first.";
     return { indexed: false, hits: [], lines: [line] };
   }
   const asked = printableOnly(words.join(" "));
-  if (queryWords(words).length === 0) return { indexed: true, hits: [], lines: [`"${asked}" holds no word to look up: a letter alone or a word like "the" is in nearly every name.`] };
   const hits = findSymbols(index, words);
+  if (hits.length === 0 && queryWords(words).length === 0) return { indexed: true, hits, lines: [`"${asked}" holds no word to look up: a letter alone or a word like "the" is in nearly every name.`] };
   if (hits.length === 0) {
     return { indexed: true, hits, lines: [`No definition among the ${index.count} the last scan indexed matches "${asked}". Code written since that scan is not in it.`] };
   }

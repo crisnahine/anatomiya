@@ -35,7 +35,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/session-dark.svg">
-    <img src="docs/assets/session-light.svg" alt="What anatomiya hands Claude during one session, each with a line trimmed from a real map: the house rules when the session starts, a directory's own rules when Claude opens a file there, what ships together before it writes a new file, the helper the repository already has when its turn ends, and what the branch broke before review. A background refresh keeps the map current on every checkout, pull and commit." width="860">
+    <img src="docs/assets/session-light.svg" alt="What anatomiya hands Claude during one session, each with a line trimmed from a real map: where things live when the session starts, a directory's own rules when Claude opens a file there, what ships together before it writes a new file, the helper the repository already has when its turn ends, and what the branch broke before review. A background refresh keeps the map current on every checkout, pull and commit." width="860">
   </picture>
 </p>
 
@@ -43,7 +43,7 @@
 
 - [What it does](#what-it-does)
 - [Try it in your repository](#try-it-in-your-repository)
-- [A closer look](#a-closer-look): the house rules, the notice before a write, the helper you already have, the code index, the check before review
+- [A closer look](#a-closer-look): the habits with their counts, the notice before a write, the helper you already have, the code index, the check before review
 - [How it works](#how-it-works)
 - [The whole test, ties included](#the-whole-test-ties-included)
 - [What it costs](#what-it-costs)
@@ -61,26 +61,28 @@
 A coding agent starts every session with no memory of the last review, and the conventions it needs
 are rarely written down anywhere: they are what the existing code happens to do. anatomiya scans
 your repository and its git history, keeps the result current on its own, and hands Claude each part
-at the moment it matters. Everything it says is counted from your code, with the
+at the moment it matters. Every rule it states is counted from your code, with the
 count beside it, so Claude can tell a habit from an accident.
 
 | When | What Claude gets | A real line from a map |
 |---|---|---|
-| Every session | The house rules: how this repository handles errors, auth, logging, time, HTTP, naming | mastodon `app/controllers/api/v1`: classes here inherit `Api::BaseController`: 58 of 59 |
-| When it opens a file | That directory's own rules, where its tests live, and what the rest of the repository imports from it | forem `app/javascript`: 143 of 149 test files under `__tests__` |
+| Every session | The layout: what lives in which directory, where its tests go, and what the map does not cover | forem `app/javascript`: 143 of 149 test files under `__tests__` |
+| When it opens a file | That directory's own rules, on errors, auth, logging, time, HTTP or naming, what its files call from elsewhere in the repository, and what the rest imports from it | mastodon `app/controllers/api/v1`: classes here inherit `Api::BaseController`: 58 of 59 |
 | Before it writes a new file | What your history ships with that kind of file | rubocop: a new cop ships with an edit to `config/default.yml`: 100 of the last 100 |
 | When its turn adds code | A subagent looks for a function that already does the job, starting from the code index, and Claude is asked to call it | mastodon: `compareUrls` in `app/javascript/mastodon/utils`, 4 files import it |
 | Whenever it asks | `/anatomiya:find <words>` looks up the functions, classes and types the scan read, each with its parameters, its doc and how many files import it | gitea: `GetEngine(ctx context.Context)  models/db/context.go:73  fn, 252 files import it` |
 | Before you review | `/anatomiya:check` lists each habit the branch broke, at the line that broke it | `FIX "app/controllers/api/v1/bookmark_folders_controller.rb":3  classes here inherit Api::BaseController` |
 
 The map keeps up on its own: a checkout, a pull or a commit starts a refresh in the background. The
-checks measure against a baseline of code a person accepted, and that baseline moves only with
-commits that came to your default branch from the remote, so Claude cannot lower the bar it is
-judged by.
+checks measure against a baseline of code a person accepted, and on its own that baseline moves
+only with commits that came to your default branch from the remote, so Claude cannot lower the bar
+it is judged by.
 
 It reads JavaScript, TypeScript, JSX, Flow, Ruby and Rails in depth, the script blocks of Vue and
 Svelte, and Python, PHP, Go, Java, C#, Rust and Kotlin, plus the views written in ERB, HAML, Slim,
-Blade, Razor, Jinja, Twig and Go templates. Cursor and GitHub Copilot get the same map.
+Blade, Razor, Jinja, Twig and Go templates. 274 more languages, from C, C++, Swift and shell to
+COBOL, are read as text, some by rules of their own and the rest by the words most languages share:
+[the whole list](docs/languages.md). Cursor and GitHub Copilot get the same map.
 
 ## Try it in your repository
 
@@ -102,7 +104,7 @@ and how to keep the map out of git](#install-options-and-configuration), are fur
 
 ## A closer look
 
-### The house rules your linter cannot see
+### The habits, each with its count
 
 `/anatomiya:scan` reads every tracked file and your git history, and writes a map Claude Code loads
 on its own: a short overview on every turn, and one file per directory the moment Claude opens a file
@@ -122,8 +124,10 @@ there. These are real lines from maps of open-source repositories, each with its
 
 A habit becomes a rule only when it holds in at least 90% of places, across enough files and
 authors. A habit Claude already follows on its own is shown as a count instead, so the map spends
-context only where Claude would go wrong. The overview was 2.3 to 3.4 KB on the five repositories
-measured here.
+context only where Claude would go wrong. No linter's configuration is read, so a map can repeat a
+rule yours already enforces, a naming rule for one; the base class, the helper, the test's place and
+what ships together are the kind a linter seldom has. The overview is 2.2 to 3.8 KB over 79 public
+repositories, excalidraw's the largest.
 
 ### A word before a file skips a step
 
@@ -133,7 +137,6 @@ In rubocop, the first write of a new cop gets this, before the file exists:
 anatomiya: lib/rubocop/cop/style/reverse_first.rb
   A .rb file added here ships with a new .md file in "changelog": 97 of the last 100 changes that added one.
   A .rb file added here ships with an edit to "config/default.yml": 100 of the last 100 changes that added one.
-  A .rb file added here ships with an edit to "lib/rubocop.rb": 99 of the last 100 changes that added one.
   Make those changes in the same change, or say why this file does not need them.
 ```
 
@@ -220,9 +223,12 @@ is below, with every miss read.
 ### Look it up before writing it: the code index
 
 Every scan also writes an index of every function, method, class and type a file declares at its top
-level or in a class, and Go's constants and package variables and Rust's constants and statics, in all nine languages (a view template is not
-indexed): where it is, what it takes, the first sentence of its doc comment, and how many other
-files import it. `/anatomiya:find` asks it in plain words, and a name in any casing works:
+level or in a class, and Go's constants and package variables and Rust's constants and statics, in every language it reads (a view template is not
+indexed): where it is, what it takes, the first sentence of its doc comment, cut at 100 characters, or of the
+one on its declaration in a C header, an Ada or PL/SQL specification or an OCaml or F# interface, and how many
+other files import it. `/anatomiya:find` asks it in plain words, and a name in any casing works. On Claude Code
+2.1.287 and later a session in a mapped repository has the same search as a tool, `find`, to look before it
+writes. The first two of six hits in atuin at `854654e`:
 
 ```text
 /anatomiya:find uuid v7
@@ -232,11 +238,12 @@ NotUuidV7  crates/atuin-octavo/src/pb.rs:19  type, 1 file imports it
 ```
 
 A rare word counts for more than a common one, a function many files already call ranks higher, and
-a test ranks behind the function it covers. One call prints at most six lines. The end-of-turn
-check hands the same command to its subagent, at most three calls: measured on two reuse tasks, its
+a test ranks behind the function it covers. One call prints at most six hits. The end-of-turn
+reuse check hands the same search to its subagent, at most three calls: measured on two reuse tasks, its
 search spent a quarter to a half less fresh input and a third less output than the same check with no
-index, and found the helper in 18 of 20 sessions against 16 ([A124](docs/decisions/A124.md)). No hook reads the index; the refresh rewrites it with
-the map, and django's 39,257 definitions take 633 KB on disk.
+index, and found the helper in 18 of 20 sessions against 16 ([A124](docs/decisions/A124.md)). The end-of-turn hook
+reads the index to name the closest matches; the refresh rewrites it with the map, and
+[merlin](https://github.com/ocaml/merlin)'s 51,034 definitions take 600 KB on disk.
 
 ### Before you review: what this branch broke
 
@@ -251,7 +258,7 @@ FIX  "app/controllers/api/v1/bookmark_folders_controller.rb":3  classes here inh
 A new rubocop cop written alone:
 
 ```text
-1 MUST-FIX, 2 FIX, 0 NIT
+1 MUST-FIX, 1 FIX, 0 NIT
 
 MUST-FIX  "lib/rubocop/cop/style/reverse_first.rb":1  a .rb file added to "lib/rubocop/cop/style" ships with an edit to "config/default.yml"
   all 100 of the last 100 changes that added one; no "config/default.yml"
@@ -260,12 +267,16 @@ MUST-FIX  "lib/rubocop/cop/style/reverse_first.rb":1  a .rb file added to "lib/r
 MUST-FIX means the code you accepted has no exception to the habit at all. Nothing is blocked, and
 `--format github` turns each finding into an annotation on the pull request.
 
+You need not run it for the lines Claude just wrote: when a turn ends, the MUST-FIX findings on them go back to
+the session, in one message, to fix or to leave and tell you why. Replayed over 7,339 merged commits of 47
+repositories, that would have spoken up on 3 ([A131](docs/decisions/A131.md)).
+
 ## How it works
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pipeline-dark.svg">
-    <img src="docs/assets/pipeline-light.svg" alt="Two columns. What a scan does: collect the corpus from git ls-files, find the areas, parse once in a pool of child processes with oxc, prism and tree-sitter, count each dimension per area with one pass over git log, apply the gates at 0.90 of sites with a Wilson bound and a pinned baseline, and write the map into .claude/rules and .claude/anatomiya. What the hooks do in a session: refresh rescans in the background when HEAD moves, echo hands the overview back, notice speaks before a Write or an Edit, reuse asks one subagent for an existing function when the turn ends, and /anatomiya:check compares the branch with its merge base before review." width="860">
+    <img src="docs/assets/pipeline-light.svg" alt="Two columns. What a scan does: collect the corpus from git ls-files, find the areas, parse once in a pool of child processes with oxc, prism, tree-sitter and a text reader, count each dimension per area with one pass over git log, apply the gates at 0.90 of sites with a Wilson bound and a pinned baseline, and write the map into .claude/rules and .claude/anatomiya. What runs in a session: refresh rescans in the background when HEAD moves, echo hands the overview back, notice speaks before a Write or an Edit, reuse asks one subagent for an existing function when the turn ends and hands back new lines that break a rule the code never breaks, and /anatomiya:check compares the branch with its merge base before review." width="860">
   </picture>
 </p>
 
@@ -274,22 +285,24 @@ the corpus, and it leaves out fixture, vendor and build directories, whose code 
 purpose. Every directory holding enough source is an area. A pool of child processes parses each
 file once: `oxc-parser` for JavaScript and TypeScript, Ruby's own `prism` for Ruby, and the seven
 tree-sitter grammars the plugin ships as WebAssembly for Python, PHP, Go, Java, C#, Rust and Kotlin.
+274 more languages are read as text, their comments and strings blanked first.
 Each dimension counts, per area, how many sites conform out of how many could, and one pass over
 `git log` adds who wrote them and which files change together.
 
 A count becomes a stated claim only past every gate: at least 0.90 of sites, a Wilson lower bound on
 the same counts, evidence spread over enough files and authors, and a pinned baseline, so the agent's
 own output cannot raise the bar it is judged against. Everything else prints as a count, which is how
-a reader tells "no convention here" from "the tool missed it". The map is written as files of forty
+a reader tells "no convention here" from "the tool missed it". The map is written as files whose body is forty
 lines at most: `.claude/rules/anatomiya-overview.md`, which Claude Code loads on every turn, and one
 file per area beside it, which loads when Claude reads a file there. The facts, the layout, the pin
 and the code index sit beside them in `.claude/anatomiya/`.
 
-Four hooks run in a session, each a short call into the same binary. `refresh` starts a background
+Five hooks run in a session, each a short call into the same binary. `refresh` starts a background
 rescan at the start of a session and whenever HEAD moves. `echo` hands the overview back once the
 model has read on past its last copy. `notice` speaks before a Write, an Edit or a notebook edit, and only where
-the history or the test layout has something to say about that path. `reuse` runs when a turn ends and
-asks one subagent for a function that already does the job. `/anatomiya:check` runs the same counts
+the history or the test layout has something to say about that path. `reuse` runs when a turn ends: it
+asks one subagent for a function that already does the job, and hands back the lines the session wrote that
+break a rule your code never breaks. `allow` lets the plugin's own `find` tool run without asking you. `/anatomiya:check` runs the same counts
 at the merge base and at the working tree, and reports what the branch introduced.
 
 [docs/how-it-works.md](docs/how-it-works.md) is the mechanical walkthrough, close enough to predict a
@@ -348,22 +361,25 @@ models followed it without help, and anatomiya added only cost.
 One thing the map asked for was out of date: rubocop moved cop registration out of `lib/rubocop.rb`
 in [e9defb6](https://github.com/rubocop/rubocop/commit/e9defb651dff92627ac49ddca76211011c7cf08c), the
 map still counted the hundred changes before it, and the files every session wrote show both arms on
-both models followed the code instead, 20 of 20.
+both models followed the code instead, 20 of 20. A map no longer asks for it: such a rule now goes at the
+first change that leaves its companion out.
 
 [The 0.19.0 write-up](docs/measurements/2026-10-26-every-language.md),
 [the blind replication](docs/measurements/2026-10-26-blind-replication.md) and
 [the first write-up](docs/measurements/2026-10-25-plugin-on-off.md) have every check, every interval,
 what they do not show, and how to rerun them. Each task has its own page and a record of every
-session, and the 0.19.0 write-up has a trap task where the user hands over the exact code: one session
-in 20 with anatomiya swapped in a look-alike helper that answers differently, and said so.
+session, and the 0.19.0 write-up has a trap task where the user hands over the exact code to add: in 14 of 20 sessions
+Claude rewrote the pasted code to call a repository helper; 13 answer the same on the inputs tested, and one answers
+differently and said so. Without anatomiya all 20 kept the code as pasted.
 
 ## What it costs
 
 It is free and MIT licensed. What you pay is tokens:
 
-- **On every session**: the six command entries, about 30 tokens each by `claude plugin details` (measured on the five 0.19.0 shipped; `find` is new), and the
-  overview, 2.3 to 3.4 KB on the repositories above. In a long session the overview is handed back
-  about every 30k tokens. A directory's own file, 0.5 to 2.3 KB at the median, loads when Claude opens
+- **On every session**: the four commands Claude may start itself, about 110 tokens, the `find` tool where a scan left an
+  index, about 150, and the overview, 2.2 to 3.8 KB. It is read twice at the start: Claude Code
+  loads the file, and the plugin's hook hands it over again with the first prompt. In a long session it is handed back
+  about every 30k tokens. A directory's own file, 0.2 to 2.4 KB at the median, loads when Claude opens
   a file there.
 - **On each turn that adds code**: one subagent searches for an existing function. That search is
   what found `compareUrls`. Where the scan wrote a code index, the subagent starts from `find` and from
@@ -373,6 +389,10 @@ It is free and MIT licensed. What you pay is tokens:
   session. On Haiku 5.5 it was $0.010 to $0.029 against $0.003 to $0.009. On a turn that only pasted
   code the user wrote out, the search still ran, and the trap task cost 27 times as much with
   anatomiya.
+- **Time**: over the fourteen tasks the median session took about a minute longer, and a turn that only pasted code
+  took 122 s against 14 s.
+
+The end-of-turn search can be [turned off on its own](#install-options-and-configuration).
 
 ## Why I built it
 
@@ -395,35 +415,50 @@ evidence, and where it runs out.
 
 ## Questions you should ask first
 
-**Does it send my code anywhere?** No. It runs on your machine. The only command that goes online is
-`/anatomiya:setup`, which installs the parser packages from npm. The reuse search is an ordinary
-subagent in your own session.
+**Does it send my code anywhere?** No. It runs on your machine. Two commands can go online:
+`/anatomiya:setup` installs the parser packages from npm, and in a shallow or partial clone `/anatomiya:check`
+fetches what it lacks of the base commit from the clone's own remote. The reuse search is an ordinary subagent in
+your own session.
 
 **Will it block a commit or a merge?** No. Nothing it writes blocks a commit, a push or a merge.
 `check` reports, and you decide.
 
-**What if the map says something wrong?** Every rule carries its evidence, and every overview tells
-Claude that where the map and the code disagree, the code is right. The map rebuilds itself on the
-next checkout or pull.
+**What if the map says something wrong?** Every rule carries its evidence. Where the map and the code
+disagree, the code is right: the `echo` hook tells Claude so each time it hands the overview back, and the
+Cursor and Copilot overviews say it themselves. The map rebuilds itself on the next checkout or pull.
 
 **Should I commit the map?** Usually not, and [the exclude lines below](#install-options-and-configuration)
-keep it out of git. A team can commit it instead, and the background refresh then leaves it alone.
+keep it out of git; a scan names them while git shows the map as untracked. A team can commit it instead. The
+background refresh then leaves it alone, so it stays as counted until somebody scans and commits again.
 
-**Does it work in CI?** `node plugins/anatomiya/bin/anatomiya.mjs check . --format github` prints one
-annotation per finding, and `--format json` gives a job the same answer as a record.
+**How do I update it, or remove it?** Both take [a line or two](#update-it-or-remove-it), and removing it leaves the
+files the scans wrote for you to delete.
+
+**Does it work in CI?** Yes, as [a job for pull requests](docs/usage.md#in-ci) that prints one annotation per finding.
+It counts the map at the base and judges the branch against it: scanned on the branch, the branch's own
+code is in the counts it is judged by, and with no map `check` has no rule to hold it to. The job stays green
+whatever it finds.
 
 **Does it work outside Claude Code?** Cursor and GitHub Copilot get the same map, written where each
 one reads it, with `scan --targets cursor,copilot`. The hooks are Claude Code's, so those tools get
-the map and not the notice, the reuse check or the background refresh.
+the map and not the notice, the end-of-turn checks or the background refresh.
 
 **Which languages?** JavaScript, TypeScript, JSX, Flow, Ruby and Rails are read in depth, and so are
 the script blocks of Vue and Svelte files. Python, PHP, Go, Java, C#, Rust and Kotlin get the layout,
-their tests, the code index, and two to six habits each. In all, 68 dimensions: 29 for JavaScript, 34 reachable in
+their tests, the code index, and two to seven habits each. [274 more languages](docs/languages.md) are read as text and
+get the layout, their tests and the code index. Twenty of them, C, Swift, Dart, Scala and shell among them, were
+[compared with real parsers](docs/measurements/2026-12-26-every-other-language.md): in each, its repositories pooled,
+the reader finds 98% or more of the definitions it sets out to list, in the files its parser accepts, with a name
+counted once per file in Erlang, Elixir and Haskell. Those twenty
+also get one to six habits each, out of seven: how a file opens, header guards, function and file naming, `set -e`,
+base classes and doc comments. The rest are not scored, so the map makes no claim about their style.
+In all, 75 dimensions: 29 for JavaScript, 34 reachable in
 JSX, 28 for Ruby, and one more that runs the TypeScript checker where your dependencies are installed.
-Every one of those languages gets the reuse check and the "most imported from here" line, and so do
+Every one of those languages gets the reuse check, but for the targets of a Makefile or a justfile and the blocks of Terraform, and so do
 the views written in ERB, HAML, Slim, Blade, Razor, Jinja, Twig and Go templates. Measured on one task
-per language, anatomiya changed the result in PHP on Opus and in Rust on both models; in the others a
-session found the repository's own helper with or without it.
+in each of Python, PHP, Go, Java, C#, Rust and Kotlin, anatomiya changed the result in PHP on Opus and in
+Rust on both models; in the other five a session found the repository's own helper with or without it. No
+language read as text has been tried.
 
 ## What it will not do
 
@@ -431,14 +466,18 @@ session found the repository's own helper with or without it.
   preventable by a map like this one. It catches code that works and does not belong.
 - **It is not a linter.** It enforces nothing, and a rule your linter already enforces is wasted in
   the map.
-- **A directory's file loads on a read.** An agent that only greps and runs `cat` gets the overview
-  and not the directory's file.
-- **A habit that just changed can lag.** A ship-together rule stays until the newest changes outweigh
-  it. rubocop moved cop registration out of `lib/rubocop.rb` in July 2026, and the map above still
-  asks for that edit.
+- **A directory's file loads on a read.** The Read tool counts, and so does a write or an edit from Claude Code
+  2.1.288, once it is made, and a plain `cat`, `head` or `grep` of one file from 2.1.293. An agent that only
+  searches directories gets the overview and not the directory's file.
+- **The end-of-turn check needs Claude Code 2.1.163 or later.** An older one says nothing at the end of a turn;
+  the rest works as described.
+- **A habit that just changed can lag.** A ship-together rule stays until a new file lands without its
+  companion. rubocop moved cop registration out of `lib/rubocop.rb` in July 2026, no layout cop has been
+  added since, and its map still asks for that edit with a new one.
 - **Some lines are fixed sentences.** Every overview asks Claude to read a file before editing it, to
-  look instead of guessing, and to follow the repository through to the end of a change. Where the
-  counts call for it, one more says a standing instruction to always write a test does not override a
+  look instead of guessing, to search for an existing function before writing one, to follow the repository through
+  to the end of a change, and to report its work as it happened. Where the counts call for them there are up to
+  three more, and one says a standing instruction to always write a test does not override a
   directory with no test precedent, so it can win over your own instruction.
   [docs/usage.md](docs/usage.md#limits) lists each one and what it rests on.
 
@@ -497,31 +536,66 @@ baseline into each one:
 **/.claude/anatomiya/baseline.json
 ```
 
+The end-of-turn search for an existing function has a switch of its own, `reuse_check`, on by default: a row in
+`/config`, and **Configure options** under the plugin in `/plugin`. An install that ends on "1 userConfig option not
+yet set" means this one, and there is nothing to do. Off, the map, the notices, the end-of-turn check
+of new lines against the map, and every command stay on.
+
+### Update it, or remove it
+
+Auto-update is off by default for a marketplace that is not Anthropic's own. Turn it on for `crisnahine` under
+Marketplaces in `/plugin`, or run this and restart Claude Code:
+
+```
+claude plugin update anatomiya@crisnahine
+```
+
+The next session rewrites the map by itself, unless the repository commits it.
+
+To remove it:
+
+```
+/plugin uninstall anatomiya@crisnahine
+```
+
+That leaves what the scans wrote in each repository. From its root:
+
+```sh
+find .claude/rules .cursor/rules .github/instructions -name 'anatomiya-*' -delete
+rm -rf .claude/anatomiya
+```
+
+`find` says so where one of the three directories does not exist, and clears the others. Then take the lines above
+out of the exclude file and out of `.worktreeinclude`, where you added them.
+
 [docs/usage.md](docs/usage.md) has every command, option and edge case.
 
 ## Troubleshooting
 
-- **Start with `/anatomiya:doctor`.** It prints one line for Node, one for each parser engine (`oxc`,
-  `prism` and `tree-sitter`) and one for each package beside them, each with the remedy where
-  something is wrong, and exits 0 either way. Inside a mapped repository it also says how many
-  definitions the code index holds.
+- **Start with `/anatomiya:doctor`.** It prints the plugin's version, one line for Node, one for git, one for each
+  parser engine (`oxc`, `prism`, `tree-sitter` and `lexical`) and one for each package beside them, each with the
+  remedy where something is wrong. It exits 0 unless Node is too old to load the plugin. Inside a mapped repository it
+  also says how many definitions the code index holds, why the last background refresh failed, and whether the map is
+  one git tracks, which no refresh rewrites.
 - **`nothing is installed here` on its first line.** `/plugin install` did not run `npm ci` in the
   plugin's directory, or stopped short. `/anatomiya:setup` installs the three runtime dependencies
   there, and is the only command that reaches a package registry. On Windows it prints the npm
   command for you to run by hand.
 - **`node: not found` on every prompt and tool call.** The hooks run `node` by name on the `PATH`
   Claude Code uses. Install Node 22 or newer and put it first on `PATH`, or disable the plugin. On an
-  older Node every command refuses with one sentence naming the version it found, and the hooks
-  answer with nothing rather than interrupt the session.
+  older Node every command but the doctor refuses with one sentence naming the version it found, and the hooks
+  answer with nothing rather than interrupt the session. A hook that breaks says why in Claude Code's
+  debug log (`claude --debug`).
 - **Ruby files went uncounted.** The scan and the map say so and name the remedy: `ruby` on `PATH`
-  with `prism` 1.x, which Ruby 3.4 ships, or `gem install prism` on an older Ruby (2.7 or newer).
+  with `prism` 1.x, which Ruby 3.4 ships, or `gem install prism` on Ruby 2.7 to 3.3.
   Every other language is still mapped meanwhile.
 - **`grammars: 6 of 7, kotlin.wasm did not load` on the `tree-sitter` line.** A grammar file is the
   plugin's own, so the fix is to reinstall the plugin; `setup` does not touch it. The other six
   languages are still read.
-- **The map looks stale.** A checkout, a pull or a commit refreshes it in the background, and
-  `/anatomiya:scan` rewrites it now. Where the map and the code disagree, the code is right, and
-  every overview says so.
+- **The map looks stale.** A checkout, a pull or a commit refreshes it in the background, unless the repository
+  commits its map: that one stays as committed until somebody scans and commits again. `/anatomiya:scan` rewrites
+  either now, and `/anatomiya:doctor` says which it is and why a refresh failed. Where the map and the code disagree,
+  the code is right, as the `echo` hook tells Claude each time it hands the overview back.
 - **`check` says `git could not be asked`.** Git never answered a question the check asked. Run the
   check again, and if the line repeats, the text after the colon is git's own reason. A non-zero exit from
   `check` means it could not run, never that it found something: findings never set the exit code.
@@ -576,8 +650,10 @@ that fixes land on `main` only: anatomiya is pre-1.0, with no backports.
   plugin's own ranking code in your browser over this repository's code index.
 - [docs/usage.md](docs/usage.md): the full guide.
 - [docs/why.md](docs/why.md): why it is built this way, and the designs the measurements replaced.
+- [Why a developer would use it, and why one would not](docs/research/why-developers-would-use-it.md): how it stands
+  beside an instructions file, path rules and other tools that give an agent a repository's context, and the objections.
 - [docs/how-it-works.md](docs/how-it-works.md): the mechanics, close enough to predict a scan's output.
-- [DECISIONS.md](DECISIONS.md): 381 numbered decisions, each with the measurement or review finding
+- [DECISIONS.md](DECISIONS.md): 403 numbered decisions, each with the measurement or review finding
   that forced it.
 - [CONTEXT.md](CONTEXT.md): the glossary, so a word in a map or a document means one thing.
 - [docs/measurements/corpus.md](docs/measurements/corpus.md): every repository a measurement ran on,

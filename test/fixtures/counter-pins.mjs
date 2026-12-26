@@ -28,6 +28,9 @@ export const ELIGIBLE = [
   // Rails infers a spec's type from its directory where a repository turns that on, so leaving
   // the option off is a choice: mastodon types 5 of 1,088 spec files and errbit 83 of 101.
   "spec_type_declared",
+  // The question `public_doc_comment` asks, over a file read as text: repositories of C, C++ and shell sit on
+  // both sides of it (C75), so neither side is a lapse.
+  "function_doc_comment",
 ];
 
 /** Rows whose other side is a defect rather than a style anyone picked. */
@@ -55,6 +58,7 @@ export const REFUSED = [
   // already picks; a hand-written inverse would fight it.
   "function_naming_case", "exported_symbol_case", "exported_class_case", "exported_type_case", "file_naming_case",
   "extends_base", "class_base", "class_inherits", "module_include",
+  "definition_naming_case", "callable_naming_case", "file_opening", "header_guard", "type_base",
   "interface_prefix", "type_alias_prefix", "url_segment_case", "route_segment_case", "endpoint_segment_case", "strong_params_style",
   // "This repository logs to the console on purpose" is a repository with no
   // wrapper, and there the row is not offered at all (C8): a counter would
@@ -67,4 +71,6 @@ export const REFUSED = [
   "controller_spec", "serializer_spec", "model_test", "job_test",
   // The JavaScript and Ruby rows' reason: a handler that drops its error is an absence.
   "caught_error_used",
+  // The inverse asks for a script that runs on past a failed command.
+  "script_stops_on_error",
 ];

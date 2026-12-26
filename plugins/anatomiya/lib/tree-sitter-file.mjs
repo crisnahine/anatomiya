@@ -16,6 +16,7 @@ import { collectHits, dimensionsFor, fileContext } from "./walk.mjs";
 import { withOneBranch } from "./csharp-directives.mjs";
 import { ENGINES, declOf, grammarFor, hostedBy, mayHoldDirectives } from "./langs.mjs";
 import { treeFacets } from "./tree-facets.mjs";
+import { treeRefs } from "./tree-refs.mjs";
 import { GRAMMAR_MOST_BYTES, GRAMMARS, MANIFEST_MOST_BYTES, parserFor, shippedBytes } from "./tree-sitter-runtime.mjs";
 import { copyTree, walkTree } from "./tree-walk.mjs";
 import { installedVersion } from "./version.mjs";
@@ -81,9 +82,9 @@ export async function parseTreeFile(source, rel, lang, { withProgram = false, pl
   let ended = false;
   try {
     // Only after a rejection, so a file the grammar reads as written is read whole.
+    const first = tree.rootNode.hasError ? now() - began : 0;
+    const affordable = () => now() - began + first <= RETRY_BUDGET_MS;
     if (tree.rootNode.hasError && mayHoldDirectives(rel)) {
-      const first = now() - began;
-      const affordable = () => now() - began + first <= RETRY_BUDGET_MS;
       const retry = (text) => {
         const retried = parser.parse(text);
         if (retried.rootNode.hasError) {
@@ -104,10 +105,13 @@ export async function parseTreeFile(source, rel, lang, { withProgram = false, pl
     }
     // A recovered tree is not the file, for this parser as for oxc: what it
     // salvaged around an error is less than was written, and counting it moves
-    // the denominator.
+    // the denominator. The code index states no share of anything, and what a
+    // recovered tree does hold stands where the file has it, so the definitions
+    // go to it alone. Reading them costs about what one more parse does.
     if (tree.rootNode.hasError) {
       const errors = errorsIn(tree);
-      return { rel, ok: false, error: `${errors} syntax error(s)`, errors };
+      const recovered = affordable() ? treeRefs(copyTree(tree, parsed, lang), lang, rel, parsed).symbols : undefined;
+      return { rel, ok: false, error: `${errors} syntax error(s)`, errors, ...(recovered ? { recovered } : {}) };
     }
     program = copyTree(tree, parsed, lang);
     // The line break that was added is no part of the file, and a node that spans it would end past the source.

@@ -600,6 +600,8 @@ test("a component that renders conditionally is still a component", async () => 
     false,
     "the element is the nested arrow's, and a render helper is named like a function"
   );
+  for (const made of ['React.createElement("div")', "createElement(Panel, null)", 'h("li", null, x)', "on ? h(Menu.Item) : null"]) assert.equal(yieldsJsx(fnOf(`function A() { return ${made} }`)), true, made);
+  for (const made of ['document.createElement("li")', "h(x)", "jsx", 'util.h("li")', "createElement()"]) assert.equal(yieldsJsx(fnOf(`function a() { return ${made} }`)), false, made);
 });
 
 test("a function that builds an element and hands out something else is still a site", async () => {

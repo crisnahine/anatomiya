@@ -1,5 +1,5 @@
 // Rows over a tree-sitter tree. No row spells a node type: each asks `SHAPES` what its language calls the thing.
-import { addPathSites, CLASSES, namesWellKnown } from "./stems.mjs";
+import { addPathSites, CLASSES, classifyWord, namesWellKnown } from "./stems.mjs";
 import { implementsCapability } from "./dimensions-capability.mjs";
 import { assertKeyed } from "./langs.mjs";
 import { escapeRe } from "./paths.mjs";
@@ -371,6 +371,9 @@ function readsName(body, name, shapes, sets) {
 // A constructor and a destructor declare no return type, and a Python dunder's is fixed by its protocol.
 const UNTYPED = { python: /^__\w+__$/, php: PHP_BUILDS };
 
+// A name the language gives: PHP reserves every method that opens with two underscores.
+const GIVEN = { python: UNTYPED.python, php: /^__/ };
+
 // A name that says the handler binds nothing, as `_` says it: of the names IntelliJ's Java inspection (`ignored?[A-Za-z\d]*`)
 // and detekt's `SwallowedException` (`_|(ignore|expected).*`) pass over, only this one is read.
 const UNBOUND = { java: new Set(["ignored"]), kotlin: new Set(["_", "ignored"]), python: new Set(["_"]), csharp: new Set(["_"]) };
@@ -567,6 +570,7 @@ export const TREE_DIMENSIONS = [
     tier: "syntactic",
     claim: "public functions carry a doc comment",
     counterClaim: "public functions carry no doc comment",
+    counterUnjudged: true, // a comment somebody wrote for one function is no mistake
     precision: "partial",
     applicabilityPredicate: {
       sites: "a function or method outside a test file, straight in the file or in the body of a named class or module (so not one inside a function, a block, an `if` or an anonymous class), that is public by its language's rule: in Python a name with no leading underscore, in Go a capitalised name, on a capitalised receiver type where it is a method, in Rust a bare `pub`, in PHP and Kotlin no private, protected or internal modifier, in any case in PHP, in Java and C# the `public` modifier or membership of an interface. A method marked as an override is not a site, nor is a Kotlin `actual` function, which is documented on its `expect`, a Python `@overload` stub or property setter or deleter, a Rust `#[test]` function, or anything under a Rust `#[cfg(test)]`, alone or inside `all(..)`, on an item or as `#![cfg(test)]` on the file, or under `#[doc(hidden)]`. A Rust trait's methods are not counted: a required one is a signature and a provided one carries no `pub`. A constructor is not a site, a PHP `__construct` or `__destruct` among them, nor is an entry point: a static `main` in Java, a static `Main` in C#, a `main` at the top of a Kotlin or Rust file. A Go method named `Error`, `Read`, `ServeHTTP`, `String`, `Write` or `Unwrap` is not a site, nor is `Len`, `Less` or `Swap` on a type the file gives all three. It is documented by a docstring in Python, a plain string and never an f-string or bytes, in parentheses or not, and elsewhere by a doc comment in the comments and attributes that end on the line above it, a C# directive line between them passed over and so the `#if` line of a conditional that opens on the function: `/** */` in PHP, Java and Kotlin, `///` or `/** */` in C# and Rust, `#[doc = \"..\"]` in Rust, and in Go any comment but a directive, with no blank line under it",
@@ -623,6 +627,39 @@ export const TREE_DIMENSIONS = [
           const name = named?.text;
           if (!name || untyped.test(name)) return;
           add({ node: site(named), conforming: fieldOf(node, shapes.returnType) !== null, where: within(ownerOf(node, ctx, shapes, sets, extra?.source), name) });
+        },
+      };
+    },
+  },
+  {
+    key: "callable_naming_case",
+    tier: "syntactic",
+    learnedClasses: true,
+    claim: "functions are named <style>",
+    counterClaim: null, // the other side is another class, which the learning already picks
+    precision: "precise",
+    applicabilityPredicate: {
+      sites: "a Python function or method, or a PHP method, outside the tests and named with a word that spells a naming class, leading and trailing underscores aside; a Python name with double underscores on both sides, a PHP magic method and a single word are not sites, and neither is a PHP function no class holds, which a project can name in snake_case beside camelCase methods. An area whose names are in its language's usual case, snake_case for Python and camelCase for a PHP method, is told nothing",
+      blind: null,
+    },
+    langs: ["python", "php"],
+    outsideTests: true,
+    outsideTestTrees: true,
+    classes: CLASSES,
+    // What a model writes there unasked, and most repositories with it: a sentence saying so is a line spent on nothing.
+    usual: { python: "snake_case", php: "camelCase" },
+    visitor(program, add, extra) {
+      const shapes = SHAPES[program.lang];
+      const sets = SETS.get(program.lang);
+      const given = GIVEN[program.lang];
+      return {
+        node(node, ctx) {
+          if (!sets.fn.has(node.type) || (program.lang === "php" && ctx.cls === null)) return;
+          const named = fieldOf(node, shapes.name);
+          const name = named?.text;
+          if (!name || given.test(name)) return;
+          const cls = classifyWord(name.replace(/^_+|(?<!_)_+$/g, ""));
+          if (cls !== null) add({ node: site(named), conforming: false, where: within(ownerOf(node, ctx, shapes, sets, extra?.source), name), class: cls });
         },
       };
     },
@@ -762,6 +799,7 @@ assertKeyed("OUTSIDE", OUTSIDE, [], asked("public_doc_comment"));
 assertKeyed("NO_SITE", NO_SITE, [], asked("public_doc_comment"));
 assertKeyed("UNBOUND", UNBOUND, [], asked("caught_error_used"));
 assertKeyed("UNTYPED", UNTYPED, asked("declared_return_type"));
+assertKeyed("GIVEN", GIVEN, asked("callable_naming_case"));
 assertKeyed("ROUTE_FORMS", ROUTE_FORMS, asked("endpoint_segment_case"));
 assertKeyed("TEST_ITEMS", TEST_ITEMS, [], asked("endpoint_segment_case"));
 assertKeyed("PRINTS", PRINTS, asked("logger_over_print"));

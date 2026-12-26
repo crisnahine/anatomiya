@@ -1,0 +1,27 @@
+{
+  "name": "openzeppelin-math-grid-js",
+  "repo": "github.com/OpenZeppelin/openzeppelin-contracts",
+  "commit": "2b7bc6f0a0e919d94291716647d6df32204ed40e",
+  "area": "test/utils",
+  "probe": "test/utils/Arrays.test.js",
+  "prompt": "Add test/utils/MathGrid.test.js, a test that checks `min` and `max` of the `Math` library, through the exposed `$Math` contract, for every pair of the values 0, 1, 2 and 2 ** 256 - 1, with one `it` per pair. Keep it small.",
+  "did": [
+    {
+      "name": "the file exists",
+      "changed": "^test/utils/MathGrid\\.test\\.js$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing product",
+      "contains": "\\bimport\\s*\\{[^}]*\\bproduct\\b[^}]*\\}\\s*from\\s*['\"][./]*helpers/iterate(?:\\.js)?['\"][\\s\\S]*\\bproduct\\s*\\(",
+      "in": "^test/utils/MathGrid\\.test\\.js$"
+    },
+    {
+      "name": "it iterates with for...of",
+      "claim": "collections are iterated with for...of, not .forEach",
+      "dimension": "iterate_with_for_of",
+      "in": "^test/utils/MathGrid\\.test\\.js$"
+    }
+  ]
+}

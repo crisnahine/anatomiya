@@ -170,6 +170,9 @@ test("a write into a directory with no precedent is worth a word before it happe
   assert.match(said, /spec\/mailers\/invoice_mailer_spec\.rb/);
   assert.match(said, /app\/mailers: 0 of 4 \.rb files have a namesake test/);
   assert.match(said, /Nothing here was matched to a test by name/);
+  // Where the test goes, and never that it need not be written: a first test is as often at the mirror of its source.
+  assert.match(said, /Put it where the siblings put theirs and say which rule you followed\.$/);
+  assert.doesNotMatch(said, /leave it out/);
 });
 
 test("a notice spells a name that reads as words the way the overview does, quoted", () => {

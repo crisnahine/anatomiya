@@ -466,6 +466,7 @@ test("the rows are registered, each for the languages whose measured repositorie
     caught_error_used: ["php", "java", "python", "csharp", "kotlin"],
     public_doc_comment: ["python", "php", "go", "java", "csharp", "rust", "kotlin"],
     declared_return_type: ["python", "php"],
+    callable_naming_case: ["python", "php"],
     endpoint_segment_case: ["python", "java", "csharp", "rust"],
     class_inherits: ["python", "php", "java", "csharp", "kotlin"],
     logger_over_print: ["python", "php", "java", "csharp", "rust", "kotlin", "go"],
@@ -522,6 +523,18 @@ const WORDS = {
       // An object declaration inherits as a class does.
       ["object D : Base(), Runnable\nobject E\n", ["D:Base"]],
       ["class F {\n    companion object : Base()\n}\n", ["null:Base"]],
+    ],
+  },
+  callable_naming_case: {
+    python: [
+      // A name is classed without the underscores that only say who may call it, and a word alone spells no class.
+      ["def total_price():\n    pass\n\n\nclass A:\n    def _keyPress(self):\n        pass\n\n    def class_(self):\n        pass\n", ["total_price:snake_case", "A._keyPress:camelCase"]],
+      ["class A:\n    def __getitem__(self):\n        pass\n", []],
+    ],
+    php: [
+      ["<?php\nclass A\n{\n    public function get_name() {}\n    protected function toText() {}\n    function __construct() {}\n}\n", ["A.get_name:snake_case", "A.toText:camelCase"]],
+      // Laravel's helpers are snake_case beside its camelCase methods.
+      ["<?php\nfunction array_first() {}\n", []],
     ],
   },
   endpoint_segment_case: {
@@ -748,6 +761,7 @@ test("a row asked alone points at what it judged: a function by its name, so a l
     ["caught_error_used", "catch (E $e) {\n        }", 8],
     ["public_doc_comment", "loadAll", 4],
     ["declared_return_type", "loadAll", 4],
+    ["callable_naming_case", "loadAll", 4],
   ]);
 });
 

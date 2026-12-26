@@ -8,17 +8,16 @@ import { lstatSync, rmdirSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { loadPin } from "./baseline.mjs";
-import { runPin, runScan } from "./commands.mjs";
-import { gitRoot } from "./corpus.mjs";
-import { readFacts, readRecord } from "./facts.mjs";
+import { gitRoot, mapTracked } from "./corpus.mjs";
+import { overviewMark, readFacts, readRecord } from "./facts.mjs";
 import { createdAlone, refreshBlockers, release, takeLock } from "./lock.mjs";
-import { atomic, quietUnlink } from "./store.mjs";
+import { atomic, quietUnlink, READ_MOST } from "./store.mjs";
 import { ask, askWhether, BASE_REFS, Unasked, caseMagic, commitAt, gitStreamed, headSha, operationUnfinished, shaReachable, unaskedAs } from "./git.mjs";
 import { buildVersion } from "./readiness.mjs";
 import { movedByRemote } from "./refresh.mjs";
 import { carriedVerdict, checkerStamp, verdictStamp } from "./semantic.mjs";
-import { INDEX_FILE, OVERVIEW_FILE, REFRESH_STATE, STORE_DIR, targetState, trackedRulesDir } from "./rules.mjs";
-import { realpathOf, resolveInside } from "./contained.mjs";
+import { INDEX_FILE, OVERVIEW_FILE, REFRESH_STATE, RULES_DIR, STORE_DIR, targetState } from "./rules.mjs";
+import { readHead, realpathOf, resolveInside } from "./contained.mjs";
 import { isPathTaken } from "./hook.mjs";
 import { isClaude, overviewName, TARGETS } from "./targets.mjs";
 import { commonDirOf, gitDirOf } from "./worktree.mjs";
@@ -47,6 +46,24 @@ const settled = (state) => (state.ok && !(state.stopped?.length > 0)) || !retryD
 /** The directories a scan's plan left stopped, in the plan's order. */
 const stoppedIn = (answer) => Object.values(answer?.plan?.targets ?? {}).filter((target) => target.unwritable).map((target) => target.dir);
 
+/**
+ * What a scan that ended leaves on record: `head` where the map on disk was counted there, which one that read no
+ * file of any language wrote none of, and `map` the mark of the overview it wrote.
+ */
+const wroteOf = (root, answer, head) => ({
+  ok: true,
+  error: null,
+  ...(answer?.plan?.blind ? {} : { head, map: writtenMark(root) }),
+  stopped: stoppedIn(answer),
+  indexed: answer?.indexed ?? null,
+});
+
+function writtenMark(root) {
+  const path = resolveInside(root, `${RULES_DIR}/${OVERVIEW_FILE}`);
+  const entry = path === null ? null : readHead(path, READ_MOST);
+  return entry?.kind === "file" ? overviewMark(entry.head) : null;
+}
+
 // Rescans in one worker when HEAD keeps moving under it. A rebase landing
 // commit by commit is the case; the next change after that starts another.
 const PASSES = 3;
@@ -54,6 +71,10 @@ const PASSES = 3;
 // The only remote-tracking refs a pin may follow. A local `main` can hold
 // commits nobody else has seen, which is exactly what a pin must not accept.
 const REMOTE_BASES = BASE_REFS.filter((r) => r.startsWith("origin/"));
+
+// Loaded where a scan or a pin runs: most refreshes find the map current, and the two are most of what this module loads.
+const runScan = async (...args) => (await import("./commands.mjs")).runScan(...args);
+const runPin = async (...args) => (await import("./commands.mjs")).runPin(...args);
 
 /**
  * The worker: bring the map, and where it is safe the pin, up to date with the
@@ -88,7 +109,12 @@ export async function refreshRepository(root, { scan = runScan, pin = runPin } =
   if (top?.code !== 0 || realpathOf(top.stdout.trim()) !== realpathOf(root)) return { reason: "outside", pinned: false };
   const facts = readFacts(root).facts;
   if (!facts) return { reason: "no-map", pinned: false };
-  if (await mapTracked(root)) return { reason: "tracked", pinned: false };
+  // A committed map travels with every branch already, a committed pin can never name the commit that holds it, and the
+  // lock and the word are removed after use, so following any of them would leave a change in `git status` nobody made.
+  const tracked = await mapTracked(root);
+  // Read as an empty listing, it would have the worker write over a committed map.
+  if (tracked === null) throw new Error("git would not say whether this repository commits its map");
+  if (tracked) return { reason: "tracked", pinned: false };
   if (await gitBusy(root)) return { reason: "git-busy", pinned: false };
 
   // Before the lock and the scan: a scan nothing could record ran again on every trigger.
@@ -135,8 +161,9 @@ async function passes(root, store, { scan, pin }) {
   const { accepted, held } = await followPin(root, pin);
   const pinned = accepted !== null;
   for (let pass = 0; pass < PASSES; pass++) {
-    const stamp = await stampOf(root);
-    if (stamp === null) return { reason: "no-head", pinned, held };
+    const stamped = await stampOf(root);
+    if (stamped === null) return { reason: "no-head", pinned, held };
+    const { stamp, head } = stamped;
     const state = readRecord(join(store, basename(REFRESH_STATE))).record;
     // A map with no code index is written again, unless its scan could not write one or failed. Asked
     // beside the stamp, not in it: the scan that writes the index would move its own stamp.
@@ -151,8 +178,7 @@ async function passes(root, store, { scan, pin }) {
       writeState(store, { ...state, pinned: state.pinned ?? null, held });
       return { reason: state.ok ? "current" : "failed-before", pinned, held };
     }
-    let stopped = [];
-    let wrote = null;
+    let answer;
     try {
       const leaveAlone = await committedTargets(root);
       // A checker the last run measured as degraded, with nothing it reads
@@ -162,9 +188,7 @@ async function passes(root, store, { scan, pin }) {
       const recorded = readFacts(root).facts?.semantic ?? null;
       const carried = carriedVerdict(recorded, () => verdictStamp(root, buildVersion()));
       const options = { ...(leaveAlone.length > 0 ? { leaveAlone } : {}), ...(carried !== null ? { carried } : {}) };
-      const answer = await (Object.keys(options).length > 0 ? scan(root, options) : scan(root));
-      stopped = stoppedIn(answer);
-      wrote = answer?.indexed ?? null;
+      answer = await (Object.keys(options).length > 0 ? scan(root, options) : scan(root));
     } catch (err) {
       // Another scan wrote the map while this one planned: its map and its record stand, and the next pass asks again.
       if (err?.stale) continue;
@@ -175,7 +199,7 @@ async function passes(root, store, { scan, pin }) {
       writeState(store, { stamp, ok: false, error: String(err?.message ?? err), pinned: accepted, held });
       return { reason: "failed", pinned, held };
     }
-    writeState(store, { stamp, ok: true, error: null, pinned: accepted, held, stopped, indexed: wrote });
+    writeState(store, { stamp, ...wroteOf(root, answer, head), pinned: accepted, held });
   }
   return { reason: "scanned", pinned, held };
 }
@@ -209,10 +233,10 @@ export async function noteScan(root, before, scanned) {
     if (store === null) return;
     // Not this scan's to remove: an empty directory that cannot be listed goes with `rmdir` all the same.
     if (refreshBlockers(store).includes(basename(REFRESH_STATE))) return;
-    const stamp = await stampOf(root);
-    if (stamp === null || stamp !== before) return;
+    const now = await stampOf(root);
+    if (now === null || now.stamp !== before?.stamp) return;
     const previous = readRecord(join(store, basename(REFRESH_STATE))).record;
-    writeState(store, { stamp, ok: true, error: null, pinned: previous?.pinned ?? null, held: previous?.held ?? null, stopped: stoppedIn(scanned), indexed: scanned?.indexed ?? null });
+    writeState(store, { stamp: now.stamp, ...wroteOf(root, scanned, now.head), pinned: previous?.pinned ?? null, held: previous?.held ?? null });
   } catch {
     // Nothing to record; the next refresh rescans, which is the old behaviour.
   }
@@ -228,12 +252,12 @@ export async function scanStamp(cwd) {
 }
 
 /**
- * Everything a scan's answer depends on that can change without the scan
+ * The commit checked out, and a digest of everything a scan's answer depends on that can change without the scan
  * knowing: the commit, the index (which paths are tracked, and what is staged),
  * the pin, this build, whether the repository holds packages, which of the two
  * config names the root is read through (`tsconfig.json`, `tsconfig.base.json`
  * or neither) and where typescript resolves, so installing the repository's
- * dependencies or adding a config after the first scan turns the checker on. Other working-tree edits are left out on purpose: they move with
+ * dependencies or adding a config after the first scan turns the checker on, and whether the clone is shallow. Other working-tree edits are left out on purpose: they move with
  * every keystroke, and what a refresh follows is HEAD.
  */
 async function stampOf(root) {
@@ -254,14 +278,24 @@ async function stampOf(root) {
   // The pin that was read, not the file beside this checkout: a linked worktree
   // reads its main checkout's, and a pin moving there changes this map too.
   const pinBytes = JSON.stringify(loadPin(root));
-  return hash
+  const stamp = hash
     .update("\0")
     .update(pinBytes)
     .update("\0")
     .update(buildVersion() ?? "")
     .update("\0")
     .update(checkerStamp(root))
+    // Fetched whole, a shallow clone holds the history its map says it lacks, and nothing above moved. Never the
+    // file's bytes: the check's own fetch of one commit rewrites them.
+    .update(shallowHere(root) ? "\0shallow" : "")
     .digest("hex");
+  return { head, stamp };
+}
+
+/** Whether git keeps this clone's history cut short, in the directory every worktree of it shares. */
+function shallowHere(root) {
+  const gitdir = gitDirOf(root);
+  return gitdir !== null && isPathTaken(join(commonDirOf(gitdir), "shallow"));
 }
 
 /**
@@ -287,7 +321,27 @@ async function followPin(root, pin) {
   // moves the tracking ref for the remote. From here the checkout sits on the
   // tip, and a refusal is a hold the person hears about, never the model.
   const current = loadPin(root);
-  if (current?.sha === head) return none;
+  // A staged or edited tracked file is refused by `pin` itself, the one rule for
+  // what a pin may record, and so is HEAD having moved since it was judged here.
+  // A refusal is simply no pin: the tree is mid-edit, not held.
+  const take = async () => {
+    try {
+      const { delta } = await pin(root, { expect: head });
+      // What was accepted, kept where a person can read it: the pin is taken with
+      // nobody watching, so this is the one place its population delta is said.
+      return {
+        accepted: { from: current?.sha ?? null, to: head, addedFiles: delta.addedFiles, removedFiles: delta.removedFiles },
+        held: null,
+      };
+    } catch (err) {
+      // A pin that could not ask git refused nothing: the worker ends, and the scan after it is not run on a guess.
+      if (err instanceof Unasked) throw err;
+      return none;
+    }
+  };
+  // The commit is accepted already, and only the list can be out of date: another version of the plugin made it over
+  // the languages it read, and a file it could not read is no newer than the commit that holds it.
+  if (current?.sha === head) return (current.build ?? null) === buildVersion() ? none : take();
   // Each hold names the pin it held, so a pin taken by hand since ends it.
   const hold = (reason, commit, by = null) => ({ accepted: null, held: { reason, commit, pin: current?.sha ?? null, ...(by ? { by } : {}) } });
   let moved;
@@ -310,23 +364,7 @@ async function followPin(root, pin) {
   }
   const made = await madeHereOnLine(root, from, head);
   if (made === "") return hold("unread", head);
-  if (made !== null) return hold("made-here", made.commit, made.by);
-  // A staged or edited tracked file is refused by `pin` itself, the one rule for
-  // what a pin may record, and so is HEAD having moved since it was judged here.
-  // A refusal is simply no pin: the tree is mid-edit, not held.
-  try {
-    const { delta } = await pin(root, { expect: head });
-    // What was accepted, kept where a person can read it: the pin is taken with
-    // nobody watching, so this is the one place its population delta is said.
-    return {
-      accepted: { from: current?.sha ?? null, to: head, addedFiles: delta.addedFiles, removedFiles: delta.removedFiles },
-      held: null,
-    };
-  } catch (err) {
-    // A pin that could not ask git refused nothing: the worker ends, and the scan after it is not run on a guess.
-    if (err instanceof Unasked) throw err;
-    return none;
-  }
+  return made === null ? take() : hold("made-here", made.commit, made.by);
 }
 
 // Reflog entries that create no commit; every other entry is a commit made
@@ -489,20 +527,6 @@ async function clonedOnto(root, sha) {
 }
 
 /**
- * Whether the repository commits what this tool writes. A committed map travels
- * with every branch already, a committed pin can never name the commit that
- * holds it, and the lock and the word are removed after use, so following any
- * of them would leave a change in `git status` nobody made.
- */
-async function mapTracked(root) {
-  const magic = (await caseMagic(root)) ? ":(icase)" : "";
-  const r = await ask(root, ["ls-files", "-z", "--", `${magic}${trackedRulesDir(root)}/${OVERVIEW_FILE}`, `${magic}${STORE_DIR}`], "whether this repository commits its map");
-  // A listing git did not give is not an empty one, which would have the worker write over a committed map.
-  if (r.code !== 0) throw new Error(`git would not say whether this repository commits its map: ${r.said}`);
-  return r.stdout.length > 0;
-}
-
-/**
  * The other targets that are on and whose overview the repository commits, by
  * id. A scan here leaves those files as the commit has them, for the reason
  * above, and still writes the map nobody commits: a repository that commits
@@ -529,9 +553,10 @@ async function gitBusy(root) {
   return r?.code !== 0 || operationUnfinished(r.stdout.trim());
 }
 
-function writeState(store, { stamp, ok, error, pinned = null, held = null, stopped = [], indexed = null, at = new Date().toISOString() }) {
+function writeState(store, { stamp, head = null, map = null, ok, error, pinned = null, held = null, stopped = [], indexed = null, at = new Date().toISOString() }) {
+  // `head` only beside a map counted there: after a failure the map on disk is an older commit's.
   // `indexed` only where the scan could not write the code index, so a record without it asks for one.
-  const record = { stamp, ok, error, at, ...(pinned ? { pinned } : {}), ...(held ? { held } : {}), ...(stopped?.length > 0 ? { stopped } : {}), ...(indexed === false ? { indexed } : {}) };
+  const record = { stamp, ...(head && map ? { head, map } : {}), ok, error, at, ...(pinned ? { pinned } : {}), ...(held ? { held } : {}), ...(stopped?.length > 0 ? { stopped } : {}), ...(indexed === false ? { indexed } : {}) };
   const path = join(store, basename(REFRESH_STATE));
   try {
     // A rename replaces a file or a link at the name, never a directory. Refuses a link and a directory holding entries.

@@ -4,8 +4,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { INERT_ENGINES, inertLinesOf, REUSE_PARSE_MS } from "../plugins/anatomiya/lib/inert.mjs";
-import { engineOf, LANGUAGES } from "../plugins/anatomiya/lib/langs.mjs";
+import { callableIn, INERT_ENGINES, inertLinesOf, REUSE_PARSE_MS } from "../plugins/anatomiya/lib/inert.mjs";
+import { engineOf, LANGUAGES, lexicalFactsOf } from "../plugins/anatomiya/lib/langs.mjs";
+import { readDefinitions } from "../plugins/anatomiya/lib/lexical-read.mjs";
 import { removeTree } from "./platform.mjs";
 
 /** The lines of a file that may define something callable, numbered from one. */
@@ -135,7 +136,7 @@ const CASES = {
 };
 
 test("every engine a language routes to has a rule", () => {
-  assert.deepEqual(INERT_ENGINES.toSorted(), ["oxc", "prism", "tree-sitter"]);
+  assert.deepEqual(INERT_ENGINES.toSorted(), ["lexical", "oxc", "prism", "tree-sitter"]);
   for (const lang of LANGUAGES) assert.ok(INERT_ENGINES.includes(lang.engine), lang.id);
 });
 
@@ -160,6 +161,71 @@ for (const [lang, { quiet, asked }] of Object.entries(CASES)) {
     }
   });
 }
+
+test("in a language read as text a constant, a manifest's line, a seed row and a table ask nothing", async () => {
+  const quiet = {
+    c: ["static const int n = 5;", "#define N 5", 'const char *NAME = "x";', "enum { N = 5 };", "extern int n;"],
+    cpp: ["constexpr int n = 5;", "namespace app {\ninline constexpr int n = 5;\n}", "using Id = int;"],
+    dart: ["final int n = 5;", "static const String name = 'x';"],
+    groovy: ["static final int N = 5", "implementation 'com.squareup.okhttp3:okhttp:4.12.0'"],
+    d: ["enum int n = 5;", 'immutable string s = "x";'],
+    solidity: ["uint256 constant N = 5;", "uint256 public constant N = 5;"],
+    swift: ["static let n: Int = 5", '.package(url: "https://github.com/vapor/vapor.git", from: "4.1.0"),'],
+    scala: ["final val n: Int = 5", 'libraryDependencies += "org.typelevel" %% "cats-core" % "2.10.0"'],
+    haskell: ["limit :: Int\nlimit = 5", 'name = "x"', 'colors :: [String]\ncolors = ["red", "green"]', "steps = [1, 2.5,\n  -3]"],
+    elm: ["limit : Int\nlimit =\n    5", 'colors : List String\ncolors =\n    [ "red", "green" ]'],
+    scheme: ["(define limit 5)"],
+    clojure: ['[ring "1.10.0"]', "(def limit 5)"],
+    elixir: ["@timeout 5", '{:jason, "~> 1.4"}'],
+    shell: ["export NAME=x", "npm ci"],
+    dockerfile: ["FROM node:22 AS build", "RUN npm ci"],
+    cmake: ["project(app VERSION 1.1)", "find_package(Boost 1.80 REQUIRED)"],
+    meson: ["project('a', 'c', version: '2')"],
+    hcl: ['resource "aws_instance" "web" {\n  ami = "ami-2"\n}'],
+    sql: ["INSERT INTO roles (name) VALUES ('owner');", "CREATE TABLE a (id int);", "ALTER TABLE a ADD COLUMN b int;"],
+  };
+  for (const [lang, sources] of Object.entries(quiet)) for (const source of sources) assert.deepEqual(await asking(lang, `${source}\n`), [], `${lang}: ${source}`);
+});
+
+test("in a language read as text the line a function, a method, a class or a hardware module starts on asks, and no other", async () => {
+  const asked = {
+    c: ["#include <stdio.h>\n#define MAX(a, b) ((a) > (b) ? (a) : (b))\nstatic int\nadd(int a)\n{\n  return a;\n}\n", [2, 4]],
+    swift: ["import Foo\nlet limit = 10\nfunc f() {\n  run()\n}\nstruct A {\n  func g() {}\n}\n", [3, 6, 7]],
+    elixir: ["defmodule App.Money do\n  @cents 100\n  def round(x), do: x\nend\n", [3]],
+    haskell: ["module App where\nlimit = 5\ntwice :: Int -> Int\ntwice x = x + x\n", [3]],
+    // A first clause takes a literal where a constant is bound to one, and what it answers is on the next line.
+    purescript: ["module App where\nrenderAll :: Array Doc -> String\nrenderAll []\n  = \"\"\nrenderAll ds\n  = go ds\n", [2]],
+    idris: ["module App\nfact : Nat -> Nat\nfact 0\n  = 1\nfact n\n  = n\n\nshown : String -> Nat\nshown \"\"\n  | True = 1\n", [2, 8]],
+    sql: ["CREATE TABLE a (id int);\nCREATE FUNCTION total(o int) RETURNS int AS $$\n  SELECT 1;\n$$ LANGUAGE sql;\n", [2]],
+    verilog: ["module full_adder (input a, output s);\nassign s = a;\nendmodule\n", [1]],
+    openscad: ["function half(w) = w / 2;\nmodule box(size, r = 2) {\n  cube(size);\n}\n", [1, 2]],
+    // A string after the name documents the function.
+    clojure: ['(def limit 5)\n(defn slug "Makes a slug."\n  [s]\n  (trim s))\n', [2]],
+  };
+  for (const [lang, [source, lines]] of Object.entries(asked)) assert.deepEqual(await asking(lang, source), lines, lang);
+});
+
+test("Swift's computed property and subscript ask as a function does, and what holds no code of its own asks nothing", async () => {
+  const within = (source) => `extension String {\n${source}\n}\n`;
+  const asks = {
+    "a property": "  var slug: String {\n    lowercased()\n  }",
+    "on one line, with what stands ahead of it": "  @inlinable public static var slug: [String: Int] { make() }",
+    "with its own get and set": "  private(set) var slug: String {\n    get { make() }\n    set { keep(newValue) }\n  }",
+    "one that waits": "  var slug: String {\n    get async throws { try await make() }\n  }",
+    "a subscript": "  subscript(safe i: Int) -> Character? {\n    make(i)\n  }",
+    "a generic one": "  static subscript<T>(_ i: T) -> Int\n  where T: Hashable {\n    make(i)\n  }",
+    "a body that is no view's": "  var body: Data { make() }",
+  };
+  for (const [what, source] of Object.entries(asks)) assert.deepEqual(await asking("swift", within(source)), [2], what);
+  const quiet = {
+    "what a protocol requires": "  var slug: String { get }\n  var size: Int { get set }\n  var late: Int { get async throws }\n  subscript(i: Int) -> Int { get }",
+    "a stored value": "  var slug: String\n  var size: Int = 5",
+    "one that is watched": "  var slug: String {\n    didSet { keep() }\n  }\n  var size: Int = 5 { willSet { keep() } }",
+    "a view's body and its previews": "  var body: some View {\n    Text(slug)\n  }\n  static var previews: some View { A() }",
+    "one in a comment": "  // var slug: String { make() }",
+  };
+  for (const [what, source] of Object.entries(quiet)) assert.deepEqual(await asking("swift", within(source)), [], what);
+});
 
 test("a name bound to a literal asks nothing and a write through an attribute chain asks, in Python and PHP", async () => {
   assert.deepEqual(await asking("python", "a = 1\na.b.c = 1\n"), [2]);
@@ -337,6 +403,29 @@ test("a run of spaces costs a line rule no more than one space does", async () =
     const took = performance.now() - started;
     assert.ok(took < 1000, `${line.slice(0, 8)}: ${Math.round(took)} ms for 300 lines`);
   }
+});
+
+test("in a language read as text, what follows a name costs its length once, however many names a line holds", async () => {
+  // Read again from each name, or for each shorter form of a number, these took six seconds and more.
+  for (const [lang, what, source] of [
+    ["cpp", "classes on one line", "class A : B {}; ".repeat(25000)],
+    ["haskell", "a number nothing ends", `f :: a\n${"1".repeat(40000)}!`],
+    ["haskell", "a number and its dots", `f = 1${".".repeat(60000)}!`],
+  ]) {
+    const started = process.cpuUsage();
+    assert.notEqual(await callableIn(source, lang, Infinity), null, what);
+    const { user, system } = process.cpuUsage(started);
+    assert.ok(user + system < 2e6, `${what}: ${Math.round((user + system) / 1000)} ms`);
+  }
+});
+
+test("in a language read as text, what follows each name is read on the stop's clock too", async () => {
+  const source = "class A {};\n".repeat(5000);
+  const [read, whole] = [dueAfter(Infinity), dueAfter(Infinity)];
+  readDefinitions(source, "cpp", lexicalFactsOf("cpp"), { deadline: read });
+  assert.equal((await callableIn(source, "cpp", whole)).length, 5000);
+  assert.ok(whole.read >= read.read + 10, `${whole.read} reads of the clock, ${read.read} of them for the definitions`);
+  assert.equal(await callableIn(source, "cpp", dueAfter(whole.read - 1)), null);
 });
 
 test("a run of spaces or tabs reads as the one it stands for", async () => {

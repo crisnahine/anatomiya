@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { needsRuby } from "./ruby-available.mjs";
+import { gitAhead, needsGitStub } from "./git-stub.mjs";
 import { needsShebang, needsSymlinks, removeTree } from "./platform.mjs";
 import { installWithoutStripper } from "./no-stripper.mjs";
 import { installLacking, installWithoutDependencies } from "./plugin-install.mjs";
@@ -300,6 +301,21 @@ test("the languages a run read none of are explained per cause: a grammar apart 
     { langs: ["go", "kotlin"], why: `the plugin's go and kotlin grammars did not load: ${GRAMMAR_REMEDY}` },
   ]);
   assert.deepEqual(unreadReasons([], parse), []);
+});
+
+test("git answers a row of its own: which version, one below the floor, none, and one that does not run", needsGitStub, async (t) => {
+  const line = async (env) => readinessLines(await readiness({ engines: ["git"], ...(env ? { env } : {}) }))[0];
+  assert.match(await line(), /^git \d+\.\d+[\d.]* ok$/);
+  assert.equal(
+    await line({ ...process.env, PATH: mkdtempSync(join(tmpdir(), "anatomiya-no-git-")) }),
+    "git absent: every command reads the repository through it, install git 2.31 or newer and put it first on PATH"
+  );
+
+  const old = gitAhead(t, 'echo "git version 2.30.2"; exit 0');
+  assert.equal(await line(), "git 2.30.2: older than 2.31, so no scan can say what ships together, install git 2.31 or newer and put it first on PATH");
+  old.restore();
+  gitAhead(t, 'echo "xcrun: error: no developer tools" >&2; exit 1');
+  assert.match(await line(), /^git .*: git does not run: xcrun: error: no developer tools, make `git --version` run first, then check again$/);
 });
 
 test("an extra that is not installed is the row that says so, and the engine still answers", (t) => {
@@ -600,6 +616,8 @@ test("the default probe asks every declared engine and nothing else", async () =
   const rows = await readiness({ env: { PATH: "" } });
 
   assert.deepEqual([...new Set(rows.map((r) => r.engine))], Object.keys(ENGINES));
+  // The reader of text is this plugin's own, so it is there and says its version.
+  assert.deepEqual(rows.filter((r) => r.engine === "lexical").map((r) => [r.ok, r.version]), [[true, ENGINES.lexical.version]]);
 });
 
 test("a doctor line says what answered, or what to do about it", () => {

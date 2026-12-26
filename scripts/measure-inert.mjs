@@ -43,7 +43,7 @@ import { corpusByName } from "../plugins/anatomiya/lib/corpus.mjs";
 import { inertLinesOf, REUSE_PARSE_MS } from "../plugins/anatomiya/lib/inert.mjs";
 import { engineOf, language } from "../plugins/anatomiya/lib/langs.mjs";
 import { MAX_FILE_BYTES } from "../plugins/anatomiya/lib/limits.mjs";
-import { ONE_OFF } from "../plugins/anatomiya/lib/reuse.mjs";
+import { ONE_OFF } from "../plugins/anatomiya/lib/session-change.mjs";
 import { SHAPES } from "../plugins/anatomiya/lib/tree-shapes.mjs";
 import { parseForLines } from "../plugins/anatomiya/lib/tree-sitter-runtime.mjs";
 

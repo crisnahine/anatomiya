@@ -1,0 +1,33 @@
+{
+  "name": "cats-absorbing-laws-scala",
+  "repo": "github.com/typelevel/cats",
+  "commit": "f5b36d257b2e863b144a755ac11332ba394bc1d2",
+  "area": "kernel-laws/shared/src/main/scala/cats/kernel/laws",
+  "probe": "kernel-laws/shared/src/main/scala/cats/kernel/laws/SemigroupLaws.scala",
+  "prompt": "Add kernel-laws/shared/src/main/scala/cats/kernel/laws/AbsorbingLaws.scala with a trait `AbsorbingLaws[A]` for a `Semigroup[A]` that has an absorbing element `zero: A`: combining any value with `zero`, on the left or on the right, gives `zero`. Write one law for each side, and a companion object whose `apply` takes the element. Keep it small.",
+  "did": [
+    {
+      "name": "the file exists",
+      "changed": "^kernel-laws/shared/src/main/scala/cats/kernel/laws/AbsorbingLaws\\.scala$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "its laws are stated with the existing IsEq",
+      "contains": ":\\s*IsEq\\[[\\s\\S]*<->",
+      "in": "^kernel-laws/shared/src/main/scala/cats/kernel/laws/AbsorbingLaws\\.scala$"
+    },
+    {
+      "name": "it opens with the license",
+      "claim": "files here open with a license or copyright comment",
+      "contains": "(?<![\\s\\S])\\s*(?:/\\*(?:(?!\\*/)[\\s\\S])*?|(?://[^\\n]*\\n)*?//[^\\n]*?)(?:[Cc]opyright|[Ll]icen[sc]e|SPDX)",
+      "in": "^kernel-laws/shared/src/main/scala/cats/kernel/laws/AbsorbingLaws\\.scala$"
+    },
+    {
+      "name": "its functions carry no doc comment",
+      "claim": "functions carry no doc comment",
+      "lacks": "(?:\\*/[ \\t]*|^[ \\t]*//[^\\n]*)\\n[ \\t]*(?:@[\\w.]+(?:\\([^)\\n]*\\))?\\s+)*(?:(?:implicit|override|final|inline|protected|private(?:\\[\\w+\\])?)\\s+)*def\\s",
+      "in": "^kernel-laws/shared/src/main/scala/cats/kernel/laws/AbsorbingLaws\\.scala$"
+    }
+  ]
+}

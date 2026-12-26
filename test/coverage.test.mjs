@@ -163,7 +163,7 @@ test("this repository's own floors are the measured ones", () => {
       whole: {},
       file: { lines: 80, branches: 65, functions: 80 },
       except: [`${REL.anatomiya}/lib/dimensions-semantic.mjs`],
-      childOnly: [`${REL.anatomiya}/lib/parse-worker.mjs`, `${REL.anatomiya}/lib/tree-sitter-worker.mjs`, `${REL.anatomiya}/lib/semantic-worker.mjs`],
+      childOnly: [`${REL.anatomiya}/lib/parse-worker.mjs`, `${REL.anatomiya}/lib/tree-sitter-worker.mjs`, `${REL.anatomiya}/lib/lexical-worker.mjs`, `${REL.anatomiya}/lib/semantic-worker.mjs`],
     },
   ]);
 });

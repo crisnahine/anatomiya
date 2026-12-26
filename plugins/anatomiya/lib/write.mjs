@@ -8,7 +8,7 @@ import { HISTORY_FILES } from "./history.mjs";
 import { holdsEntries, leftLockTokens, processAlive, refreshBlockers, release, takeLock } from "./lock.mjs";
 import { LOCKED, MOVE_IT, PUT_BACK, UNLOCK, isFileAt, movedAway, quietUnlink, replaceAll, stagedInStore, tooLarge, tooLargeSentence, tooLargeToPutBack, writeTemp } from "./store.mjs";
 import { byCode } from "./paths.mjs";
-import { isWholeArea } from "./slot.mjs";
+import { hasBody, isWholeArea } from "./slot.mjs";
 import { areaFilename, auditRules, COMMIT_LOCK, foldedOnto, INDEX_FILE, isGeneratedName, isMapName, recordFor, REFRESH_LOCK, REFRESH_STATE, resolveRulesDir, resolveTargetDir, RULES_DIR, spelledOtherwise, stagedBy, STORE_DIR, targetView } from "./rules.mjs";
 import { blockedOnTheWay, leafReplaceable, outsideClaude, resolveInside } from "./contained.mjs";
 import { TARGETS, TARGET_IDS, areaName, assertTargets, isClaude, overviewName } from "./targets.mjs";
@@ -61,7 +61,7 @@ export function planMap(result, { targets = null, leaveAlone = [] } = {}) {
   // given, and the other targets can read as on or off while it does not resolve.
   const others = otherTargets(result.root, targets, previous, leaveAlone);
 
-  const withDirectives = result.areas.filter((a) => a.dimensions.length > 0);
+  const withBody = result.areas.filter(hasBody);
   const { blind, held, carried, described, files } = describedRun(result, previous);
   const { uncovered, orphaned, barren } = files;
   const unreadable = result.parse.unreadable || [];
@@ -70,7 +70,7 @@ export function planMap(result, { targets = null, leaveAlone = [] } = {}) {
   // be written refuses the scan, and 151 area bodies rendered to be discarded
   // is work a repository should not be able to ask for. Claude Code's is in
   // every set and always on, as a directory asked for by name is.
-  const scan = { root: result.root, previous, blind, held, areas: withDirectives };
+  const scan = { root: result.root, previous, blind, held, areas: withBody };
   const claude = { target: TARGETS.claude, state: "on", reason: null, explicit: true, on: true };
   const laid = [claude, ...others].map((o) => (untouched(o) ? o : audited(o, scan)));
   // Every other overview is laid out against what Claude Code's directory holds.
@@ -423,7 +423,7 @@ function describedRun(result, previous) {
   const heldCovered = held.filter((a) => carriedIds.has(a.id)).reduce((s, a) => s + a.fileCount, 0);
   const uncovered = result.corpus.files - result.areas.reduce((s, a) => s + a.fileCount, 0) - heldCovered;
   // Of those, the ones discovery found nowhere to put. The rest sit in an area
-  // that was discovered and then dropped for counting nothing, which is a parse
+  // that was discovered and then dropped for having nothing to say, which is a parse
   // failure or a language with no dimension, not a directory too small.
   return { blind, held, carried, described, files: { uncovered, ...splitUncovered(uncovered, result.corpus.orphaned) } };
 }

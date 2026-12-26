@@ -17,9 +17,9 @@
 import { posix } from "node:path";
 
 import { SOURCE_OF } from "./companions.mjs";
-import { embeddedIn, language } from "./langs.mjs";
-import { claim, dirOf, extOf, withoutExtension, byCode, tailsOf, TAIL_MOST } from "./paths.mjs";
-import { reachedFrom } from "./refs.mjs";
+import { embeddedIn, idSet, language, readAsText } from "./langs.mjs";
+import { claim, dirOf, extOf, stemOf, withoutExtension, byCode, tailsOf, TAIL_MOST } from "./paths.mjs";
+import { besideTests, reachedFrom } from "./refs.mjs";
 
 /**
  * The packages a JSX area cannot be written without, so importing one says
@@ -313,7 +313,10 @@ function tailIndex(corpusRels) {
   // resolves it; answering by its stem makes the module of its name beside it ambiguous.
   const spelled = new Map();
   for (const rel of corpusRels) {
-    if (embeddedIn(language(rel)) !== null) {
+    const lang = language(rel);
+    // No specifier leaves off `.sh` or `.sql`, so `scripts/lib/utils.sh` makes nothing of `@/lib/utils` ambiguous.
+    if (readAsText(lang)) continue;
+    if (embeddedIn(lang) !== null) {
       register(spelled, rel, rel);
       continue;
     }
@@ -437,14 +440,18 @@ function definedIn(ctx, file, name, seen) {
 /** The parts of a qualified name an import or a call writes: `Role.find`, `Admin::Role`, `Role#find`. */
 const partsOf = (name) => name.split(/::|[.#]/);
 
+// The kinds of definition that hold others, which a name can write as an owner.
+const OWNERS = new Set(["class", "module", "type"]);
+
 /**
  * Which files other than its own import or call each of a file's `symbols`, off
  * the names `reuseIndex` resolved to it, and which symbols each name credits. A
  * call written `Class.method` credits the method of that class and the class;
  * one qualified by a module or a package, `db.GetEngine`, the file's own
  * function of that name, or the one an inline module of that name holds,
- * `util::parse`; a bare name every symbol of that name. The one rule the code
- * index and the area's reuse line both count by.
+ * `util::parse`; a bare name every symbol of that name, and a whole one the
+ * symbol named that way, shell's `log::info`. The one rule the code index and
+ * the area's reuse line both count by.
  */
 export function creditOf(symbols, byName, rel) {
   const files = symbols.map(() => new Set());
@@ -453,27 +460,44 @@ export function creditOf(symbols, byName, rel) {
   // read each name it is reached by thousands of times.
   const named = new Map();
   const classes = new Map();
+  // An owner is written by its last part: `Conn.assign` calls into the module `Plug.Conn`.
+  const lastOf = (container) => (container === null ? null : partsOf(container).at(-1));
   for (const [i, [name, kind]] of symbols.entries()) {
     if (!named.has(name)) named.set(name, []);
     named.get(name).push(i);
-    if (kind === "class" || kind === "module" || kind === "type") {
-      if (!classes.has(name)) classes.set(name, []);
-      classes.get(name).push(i);
+    if (OWNERS.has(kind)) {
+      const called = lastOf(name);
+      if (!classes.has(called)) classes.set(called, []);
+      classes.get(called).push(i);
     }
   }
   const credit = (i, who) => {
     for (const file of who) if (file !== rel) files[i].add(file);
   };
+  // Two modules of one file that end alike are told apart as far back as both are written.
+  const agree = (written, i) => {
+    const held = partsOf(symbols[i][0]);
+    const shared = Math.min(written.length, held.length);
+    return held.slice(-shared).join(".") === written.slice(-shared).join(".");
+  };
   for (const [name, who] of byName ?? []) {
     const parts = partsOf(name);
     const owner = parts.length > 1 ? parts.at(-2) : null;
-    const meant = [];
+    const meant = owner === null ? [] : [...(named.get(name) ?? [])];
     for (const i of named.get(parts.at(-1)) ?? []) {
-      const container = symbols[i][3];
+      const container = lastOf(symbols[i][3]);
       if (owner === null || (classes.has(owner) ? owner === container : container === null || container === owner)) meant.push(i);
     }
     for (const i of meant) credit(i, who);
-    for (const part of new Set(parts)) for (const i of classes.get(part) ?? []) credit(i, who);
+    // `Environment` is the type of that name, and not the module `App.Filter.Environment` which holds it.
+    const exact = parts.length === 1 && (named.get(name) ?? []).some((i) => OWNERS.has(symbols[i][1]));
+    // And `Memo.t` is no `t` of the module `Lazy` inside it.
+    const elsewhere = (i, at) => symbols[i][1] === "type" && symbols[i][3] !== null && at > 0 && lastOf(symbols[i][3]) !== parts[at - 1];
+    for (const [at, part] of parts.entries()) {
+      for (const i of classes.get(part) ?? []) {
+        if (exact ? symbols[i][0] === name : agree(parts.slice(0, at + 1), i) && !elsewhere(i, at)) credit(i, who);
+      }
+    }
     if (meant.length) names.set(name, meant);
   }
   return { files, names };
@@ -497,24 +521,107 @@ export function mostImported(areaRels, allRecords, corpusRels, own = null) {
   for (const file of areaRels) {
     const byName = byFile.get(file);
     if (!byName) continue;
-    // A name the code index credits to a definition counts every file that definition is credited
-    // with, so the line and `find` agree about one helper; a name no definition answers counts its own.
-    const { files: credited, names } = creditOf(allRecords.get(file)?.facets?.symbols ?? [], byName, file);
-    for (const [name, who] of byName) {
-      // A namespace import names no export, so it is no name to look for: it
-      // printed as an empty entry, "most imported from here:  (5 files)".
-      if (name === "*") continue;
-      const reaching = new Set(who);
-      for (const i of names.get(name) ?? []) for (const rel of credited[i]) reaching.add(rel);
+    const symbols = allRecords.get(file)?.facets?.symbols ?? [];
+    const { files: credited, names } = creditOf(symbols, byName, file);
+    for (const { name, meant, reaching } of groupsOf(byName, names)) {
+      // A class is used by whoever calls what it holds, as the code index counts it.
+      for (const i of meant) if (OWNERS.has(symbols[i][1])) for (const rel of credited[i]) reaching.add(rel);
       let importers = 0;
       for (const rel of reaching) if (!areaRels.has(rel)) importers++;
       if (importers >= MIN_IMPORTERS) rows.push({ name: rowName(name, file), file, importers });
     }
   }
-  return rows
+  const shown = rows
     .sort((a, b) => b.importers - a.importers || byCode(a.name, b.name) || byCode(a.file, b.file))
     .slice(0, 5);
+  // Two modules that each hold an `init` are told apart by the files' names.
+  const twice = (name) => shown.filter((row) => row.name === name).length > 1;
+  return shown.map((row) => (twice(row.name) ? { ...row, name: `${stemOf(row.file)}.${row.name}` } : row));
 }
+
+/**
+ * The names other files write of one file's definitions, as groups: those that mean the same definitions are one row,
+ * under the one most files write. `Query.from` and `from` are one function, while `at` beside `Multiple.at` says a
+ * name two definitions have. `names` is `creditOf`'s, and `reaching` the files that write any of a group's names.
+ */
+function groupsOf(byName, names) {
+  const groups = new Map();
+  for (const [name, who] of byName) {
+    // A namespace import names no export, so it is no name to look for: it
+    // printed as an empty entry, "most imported from here:  (5 files)".
+    if (name === "*") continue;
+    const meant = names.get(name) ?? [];
+    const key = meant.length ? meant.join() : name;
+    if (!groups.has(key)) groups.set(key, { meant, written: [], reaching: new Set() });
+    const group = groups.get(key);
+    group.written.push(name);
+    for (const rel of who) group.reaching.add(rel);
+  }
+  return [...groups.values()].map(({ meant, written, reaching }) => {
+    const [name] = written.sort((a, b) => byName.get(b).size - byName.get(a).size || b.length - a.length);
+    return { name, meant, reaching };
+  });
+}
+
+const CALLABLE = new Set(["fn", "method"]);
+const CALLED_MOST = 8;
+
+/**
+ * The functions an area's files call that are defined outside it, most called first: the same credit `mostImported`
+ * reads, turned round, so a helper is named where it is needed and not only where it lives.
+ *
+ * A test's helper is named to an area of tests alone, and there every file counts as a caller. Anywhere else only the
+ * source files do: what the tests beside them call is the code under test.
+ */
+export function mostCalled(areaRels, allRecords, corpusRels, own = null) {
+  const { calls, tests } = calledIndex(allRecords, corpusRels, own);
+  const ofTests = [...areaRels].every((rel) => tests.has(rel));
+  const callers = new Map();
+  for (const rel of areaRels) {
+    if (!ofTests && tests.has(rel)) continue;
+    for (const row of calls.get(rel) ?? []) {
+      if (areaRels.has(row.file) || (!ofTests && tests.has(row.file))) continue;
+      callers.set(row, (callers.get(row) ?? 0) + 1);
+    }
+  }
+  return [...callers]
+    .filter(([, files]) => files >= MIN_IMPORTERS)
+    .map(([{ name, file }, files]) => ({ name, file, callers: files }))
+    .sort((a, b) => b.callers - a.callers || byCode(a.name, b.name) || byCode(a.file, b.file))
+    .slice(0, CALLED_MOST);
+}
+
+const CALLED_INDEX = new WeakMap();
+
+/** Each file's calls into another, as the functions they name, and which files are tests: asked once an area, so built once a scan. */
+function calledIndex(allRecords, corpusRels, own) {
+  const cached = CALLED_INDEX.get(allRecords);
+  if (cached && cached.corpusRels === corpusRels && cached.own === own) return cached;
+  const tests = new Set();
+  for (const [rel, r] of allRecords) if (besideTests(rel, language(rel), r.facets)) tests.add(rel);
+  const calls = new Map();
+  for (const [file, byName] of reuseIndex(allRecords, corpusRels, own)) {
+    const symbols = allRecords.get(file)?.facets?.symbols ?? [];
+    for (const { name, meant, reaching } of groupsOf(byName, creditOf(symbols, byName, file).names)) {
+      // A default export is handed out under no name of its own, so the function the file is named for is it.
+      const defined = name === "default" ? symbols.filter(([own]) => own === defaultName(file)) : meant.map((i) => symbols[i]);
+      // A constructor has its class's name, and `new Gson()` says only that there is a `Gson`.
+      if (!defined.some(([, kind]) => CALLABLE.has(kind)) || defined.some(([, kind]) => OWNERS.has(kind))) continue;
+      const row = { name: rowName(name, file), file };
+      for (const rel of reaching) {
+        if (!calls.has(rel)) calls.set(rel, []);
+        calls.get(rel).push(row);
+      }
+    }
+  }
+  const built = { corpusRels, own, calls, tests };
+  CALLED_INDEX.set(allRecords, built);
+  return built;
+}
+
+// Where an owner is written `absl::Now`: the resolver joins every language's names with a dot, which a search for the
+// name would not find.
+const JOINED_BY_COLONS = idSet("JOINED_BY_COLONS", ["cpp", "cuda", "arduino", "objectivecpp", "c"]);
 
 /**
  * What a row is called. A default import, and a `require` bound whole, is
@@ -523,11 +630,14 @@ export function mostImported(areaRels, allRecords, corpusRels, own = null) {
  * writes, and an index file is imported by its directory's.
  */
 function rowName(name, file) {
-  if (name !== "default") return name;
-  const path = withoutExtension(file);
-  const segments = path.split("/");
-  const stem = segments.length > 1 && segments.at(-1) === "index" ? segments.at(-2) : segments.at(-1);
-  return `${stem} (default)`;
+  if (name !== "default") return JOINED_BY_COLONS.has(language(file)) ? name.replaceAll(".", "::") : name;
+  return `${defaultName(file)} (default)`;
+}
+
+/** The name a module's default export goes by: the module's own, or its directory's for an index file. */
+function defaultName(file) {
+  const segments = withoutExtension(file).split("/");
+  return segments.length > 1 && segments.at(-1) === "index" ? segments.at(-2) : segments.at(-1);
 }
 
 /**

@@ -989,6 +989,22 @@ test("an area the whole population closed stays closed whatever the dimension co
   assert.equal(blockedFor(changed, { candidates: 8, conforming: 8 }), "population-change");
 });
 
+test("a language that lost a pinned file closes the rows asked of it and no other", () => {
+  const lost = (...langs) => ({ gate: null, pinned: { fileCount: 60, dirCount: 1 }, dims: [], population: {}, lost: new Set(langs) });
+  const blocked = (measured, key, learnedKind) => blockedFor(measured, { candidates: 8, conforming: 8 }, { key, learnedKind });
+  const ofModules = REGISTRY.find((row) => row.langs.includes("js") && !row.langs.includes("shell")).key;
+
+  assert.equal(blocked(lost("shell"), ofModules), null);
+  assert.equal(blocked(lost("shell"), "script_stops_on_error"), "population-change");
+  // The filename row names the script's language, and learned its class over one kind of file alone.
+  assert.equal(blocked(lost("shell"), "file_naming_case", "module"), null);
+  assert.equal(blocked(lost("shell"), "file_naming_case", "text c"), null);
+  assert.equal(blocked(lost("shell"), "file_naming_case", "text shell"), "population-change");
+  // A `.h` is C's by its name and C++'s by what is beside it, so the two are one kind.
+  assert.equal(blocked(lost("cpp"), "file_naming_case", "text c"), "population-change");
+  assert.equal(blocked(lost(), "script_stops_on_error"), null);
+});
+
 test("a repository with no pin has no baseline to postdate", () => {
   // Counts-only, not greenfield. Charging every dimension `postdates-baseline`
   // here would name a pin that does not exist as the reason.
@@ -1714,4 +1730,70 @@ test("a two-sided sectioned claim names as its counter's exception only a file w
   const slot = reduce.reduceArea(area, parsed, { rows: [row] }).find((d) => d.key === "sectioned_two_sided");
   assert.deepEqual(slot.counterExceptions, [{ path: "src/b.tsx", count: 2 }]);
   assert.deepEqual(slot.exceptions, []);
+});
+
+const parsedSites = (rows) => rows.map(([rel, sites]) => ({ rel, ok: true, facets: {}, hits: { two_sided: sites.map((conforming, i) => ({ conforming, where: `w${i}` })) } }));
+const TWO_SIDED = { key: "two_sided", tier: "syntactic", claim: "c", counterClaim: "the other", precision: "precise", langs: ["ts"] };
+const foldSites = (rows) => reduce.reduceArea({ langs: ["ts"], files: rows.map(([rel]) => ({ rel, lang: "ts" })) }, parsedSites(rows), { rows: [TWO_SIDED] }).find((d) => d.key === "two_sided");
+
+test("each side's files are the ones holding a site of that side", () => {
+  const slot = foldSites([["a.ts", [true]], ["b.ts", [false]], ["c.ts", [true, false]]]);
+  assert.deepEqual(slot.claimFiles, ["a.ts", "c.ts"]);
+  assert.deepEqual(slot.counterFiles, ["b.ts", "c.ts"]);
+});
+
+test("the three files breaking a claim most are named, and the rest are counted", () => {
+  const breaks = (n) => Array(n).fill(false);
+  const slot = foldSites([["a.ts", breaks(1)], ["b.ts", breaks(2)], ["c.ts", breaks(5)], ["d.ts", breaks(3)], ["e.ts", breaks(1)], ["y.ts", [true]], ["z.ts", [true, true]], ["x.ts", [true]], ["w.ts", [true]], ["v.ts", [true]]]);
+  assert.deepEqual(slot.exceptions, [{ path: "c.ts", count: 5 }, { path: "d.ts", count: 3 }, { path: "b.ts", count: 2 }]);
+  assert.equal(slot.moreExceptions, 2);
+  assert.deepEqual(slot.counterExceptions.map((e) => e.path), ["z.ts", "v.ts", "w.ts"]);
+  assert.equal(slot.moreCounterExceptions, 2);
+});
+
+// One slot as the fold leaves it: `n` files of one site each, `k` of them conforming.
+const slotOf = (path, n, k, o = {}) => ({
+  key: "function_naming_case", claim: "c", precision: "precise", tier: "syntactic", candidates: n, conforming: k, applicability: n, langFileCount: n,
+  effectiveFiles: n, top: { candidates: 1, conforming: 1, leastConforming: 1 }, files: Array.from({ length: n }, (_, i) => `${path}/f${i}.ts`), exceptions: [], ...o,
+});
+const openArea = (dims = [], pinned = null) => ({ gate: null, pinned, dims, lost: null });
+const entryOf = (path, dims, measuredArea = openArea()) => ({ area: { path }, dims, measuredArea });
+const verdictsOf = (entries, of) => reduce.gateAreas(entries, { shapeOf: () => ({ fileCount: 9, dirCount: 1 }), authorsOf: () => ({ authors: 3, counterAuthors: 3 }), repoAuthors: 3 })(of);
+
+test("an area borrows no confidence from areas that learned another class", () => {
+  const small = entryOf("small", [slotOf("small", 9, 9, { learned: "snake_case" })]);
+  const rest = entryOf("rest", [slotOf("rest", 200, 200, { learned: "camelCase" })]);
+  const [v] = verdictsOf([small, rest], small);
+  assert.deepEqual([v.gate, v.borrowed, v.states], ["evidence", false, null]);
+  const same = entryOf("rest", [slotOf("rest", 200, 200, { learned: "snake_case" })]);
+  assert.equal(verdictsOf([small, same], small)[0].states, "claim", "and from one that learned its own it does");
+});
+
+test("an area borrows no confidence from areas that learned its class over another kind of file", () => {
+  const small = entryOf("small", [slotOf("small", 9, 9, { learned: "PascalCase", learnedKind: "module" })]);
+  const rest = entryOf("rest", [slotOf("rest", 200, 200, { learned: "PascalCase", learnedKind: "component" })]);
+  assert.deepEqual(verdictsOf([small, rest], small).map((v) => [v.gate, v.states]), [["evidence", null]]);
+});
+
+test("what an area lends is counted at the pin, not off today's files", () => {
+  const base = slotOf("rest", 200, 120);
+  const rest = entryOf("rest", [slotOf("rest", 400, 396)], openArea([base], { fileCount: 200, dirCount: 1, toCurrent: new Map() }));
+  const small = entryOf("small", [slotOf("small", 9, 9)]);
+  const [v] = verdictsOf([small, rest], small);
+  assert.deepEqual([v.gate, v.states], ["evidence", null], "120 of 200 at the pin lends nothing");
+});
+
+test("the directory gate reads the pinned shape", () => {
+  const pinnedDim = slotOf("a", 60, 60);
+  const e = entryOf("a", [slotOf("a", 60, 60)], openArea([pinnedDim], { fileCount: 60, dirCount: 1, toCurrent: new Map() }));
+  const [v] = reduce.gateAreas([e], { shapeOf: () => ({ fileCount: 61, dirCount: 2 }), authorsOf: () => ({ authors: 3, counterAuthors: 3 }), repoAuthors: 3 })(e);
+  assert.deepEqual([v.gate, v.states], [null, "claim"], "a directory added since the pin closes nothing");
+});
+
+test("the pinned record keeps the files the counter side excepts", () => {
+  const ex = [{ path: "a/f0.ts", count: 1 }];
+  const base = slotOf("a", 60, 0, { counterClaim: "other", counterExceptions: ex });
+  const e = entryOf("a", [slotOf("a", 60, 0, { counterClaim: "other", counterExceptions: ex })], openArea([base], { fileCount: 60, dirCount: 1, toCurrent: new Map() }));
+  const [v] = verdictsOf([e], e);
+  assert.deepEqual(v.baseline.counterExceptions, ex);
 });

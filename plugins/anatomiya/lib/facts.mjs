@@ -7,6 +7,7 @@
  * older record was copied into two modules, and the reader never looked at the
  * version at all.
  */
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
@@ -128,6 +129,10 @@ export const LAYOUT_PATH = ".claude/anatomiya/layout.json";
 // `removing` shares 19 as well: the names a scan is about to remove in each
 // directory, which a scan killed before it removed them leaves for the next one.
 // An older reader ignores the key, and a record without it removes nothing more.
+// `called` on each area shares 19: the functions its files call from elsewhere,
+// and with it an area that holds no row and only such a line. An older reader
+// ignores the key and finds no row in the area, and an older record reads back
+// as null, a scan that never asked.
 export const FACTS_SCHEMA = 19;
 
 /**
@@ -274,7 +279,7 @@ function withOlderFields(parsed) {
     // The array is checked and its entries are not, so an entry a hand edit
     // broke must not take the reader down.
     areas: parsed.areas.map((a) =>
-      a ? { ...a, kinds: a.kinds ?? null, imports: a.imports ?? null, reused: a.reused ?? null } : a
+      a ? { ...a, kinds: a.kinds ?? null, imports: a.imports ?? null, reused: a.reused ?? null, called: a.called ?? null } : a
     ),
   };
 }
@@ -437,6 +442,7 @@ function factsRecord(result, targets = {}, removing = {}) {
       // a different fact from an area that imports nothing.
       imports: a.imports ?? null,
       reused: a.reused ?? null,
+      called: a.called ?? null,
       dimensions: a.dimensions.map(slotRecord),
     })),
     // No key at all where nothing was written, which is every scan that names no other target.
@@ -444,6 +450,13 @@ function factsRecord(result, targets = {}, removing = {}) {
     ...(going.length ? { removing: Object.fromEntries(going) } : {}),
   };
 }
+
+/**
+ * What tells one overview from another in the refresh record, which names the commit a map was counted at: a map
+ * restored or checked out since is not that one. Line endings aside, which git may rewrite in a map the repository
+ * commits.
+ */
+export const overviewMark = (text) => createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex").slice(0, 12);
 
 /** The refresh worker's last record in this checkout, read through F2's containment like every other store read, or null. */
 export function refreshRecord(root) {

@@ -1,45 +1,34 @@
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { join } from "node:path";
 
-import { parseAll } from "./parse.mjs";
-import { ALL_DIMENSIONS } from "./dimensions.mjs";
-import { dimensionsFor } from "./walk.mjs";
 import {
   collect as collectCorpus,
   frameworksIn,
   capabilitiesIn,
   gitRoot,
-  isSource,
-  safeResolve,
   lsFiles,
   ownOutput,
 } from "./corpus.mjs";
-import { language, MISSING_STRIPPER, placeTestsOf } from "./langs.mjs";
-import { placedTests } from "./layout.mjs";
+import { language, MISSING_STRIPPER } from "./langs.mjs";
 import { areaIndex } from "./areas.mjs";
-import { droppedSlots, unexaminedPhrase, unstatedLine } from "./render.mjs";
 import { auditRules, targetView } from "./rules.mjs";
-import { readHead, resolveInside } from "./contained.mjs";
+import { isLink, readHead, resolveInside } from "./contained.mjs";
 import { TARGETS, isClaude } from "./targets.mjs";
 import { FACTS_PATH, readFacts } from "./facts.mjs";
 import { statedSide } from "./slot.mjs";
-import { MAX_FILE_BYTES } from "./limits.mjs";
 import { remedyForMissing } from "./readiness.mjs";
 import { resolve as resolveBaseline } from "./baseline.mjs";
 import { pairingsFor, pairingViolations } from "./pairing.mjs";
 import { isTestPath, placementDecided, placementFindings } from "./precedent.mjs";
-import { claimFor } from "./dimensions-naming.mjs";
-import { rowsOfKind } from "./registry.mjs";
+import { ASKED_LANGS } from "./registry.mjs";
 import { couldSignal } from "./frameworks.mjs";
 import { Unasked, ask, commitAt, resolveBaseRef, mergeBase, filesAt, isSha, unaskedAs, BASE_REFS, GIT } from "./git.mjs";
 import { branchChange } from "./changeset.mjs";
-import { readAtRevision } from "./revision.mjs";
 import { CAVEATS } from "./check-report.mjs";
-import { mainCheckoutOf } from "./worktree.mjs";
-import { declaredParents, newlyIntroduced } from "./introduced.mjs";
-import { cochangeSeverity, deliveredOr, findingOf, outsideScope, slotFor, verdictFor } from "./verdict.mjs";
+import { caveat, droppedOf, judgeSites, placedAmong } from "./judge.mjs";
+import { commonDirOf, gitDirOf, mainCheckoutOf } from "./worktree.mjs";
+import { cochangeSeverity, deliveredOr, findingOf, verdictFor } from "./verdict.mjs";
 import { byCode, dirOf, folded } from "./paths.mjs";
-import { changeAccumulator, claimKey, claimSentence, claimsIn, owedBy, statedClaims } from "./cochange.mjs";
+import { changeAccumulator, claimKey, claimSentence, owedBy, statedClaims } from "./cochange.mjs";
 
 /**
  * The check phase: which of the conventions the map stated did this branch
@@ -69,10 +58,6 @@ const CHECK = {
 // than reading fields that moved. Same rule the facts record already carries.
 export const CHECK_SCHEMA = 1;
 
-function caveat(caveats, code, message) {
-  caveats.push({ code, message });
-}
-
 /**
  * Why nothing was enforced, and in a worktree with no map of its own, where
  * one is: the hooks answer there from the main checkout's counts, and a check
@@ -80,7 +65,7 @@ function caveat(caveats, code, message) {
  * way out before the path, since a caveat is rendered through a 200-grapheme cap.
  */
 function noMapMessage(root) {
-  const said = "no map on disk, so nothing was stated and nothing can be enforced";
+  const said = "no map on disk, so nothing can be enforced; run `/anatomiya:scan` first";
   const main = mainCheckoutOf(root);
   const record = main === null ? null : resolveInside(main, FACTS_PATH);
   // Read no bytes: whether a record is there is the question, and one can be 10MB.
@@ -144,6 +129,15 @@ export async function check(cwd, { baseRef = null } = {}) {
       caveats,
       CAVEATS.PENDING_UNLISTED,
       "the working tree's pending edits could not be listed, so only committed content was read"
+    );
+  }
+  // The commit checked out compared with itself, which is what the default branch's own work is checked against once it
+  // is committed where nothing newer than it is a base: said, or the clean report of it reads as a clean change.
+  if (base.sha !== null && base.sha === base.head && change.readable && change.listed && examined.length + change.removed.length === 0) {
+    caveat(
+      caveats,
+      CAVEATS.OWN_BASE,
+      `HEAD is the commit ${base.ref} names and no source file is uncommitted, so nothing was compared; name an earlier commit with --base to check what is committed`
     );
   }
   const fromTree = examined.filter((c) => c.tree).length;
@@ -500,12 +494,15 @@ async function resolveBase(root, baseRef, caveats) {
     break;
   }
 
+  // A fetch writes `shallow` anew through a link standing there, over whatever file the link names.
+  const gitdir = shallow ? gitDirOf(root) : null;
+  const linked = gitdir !== null && isLink(join(commonDirOf(gitdir), "shallow"));
   if (shallow) {
-    for (const c of candidates) {
+    for (const c of linked ? [] : candidates) {
       const remote = await remoteSha(root, c);
       if (!remote) continue;
       // A fetch that did not happen, for whatever reason, is the next candidate and then the caveat that says so.
-      const fetched = await ask(root, ["fetch", "--depth=1", "origin", remote], `for ${remote} from origin`, bounds()).catch(unaskedAs(null));
+      const fetched = await ask(root, ["fetch", "--no-write-fetch-head", "--no-tags", "--refmap=", "--depth=1", "origin", remote], `for ${remote} from origin`, bounds()).catch(unaskedAs(null));
       if (fetched?.code !== 0) continue;
       const mb = await mergeBase(root, remote, "HEAD");
       // A depth-1 checkout grafts HEAD as a root, so `merge-base` cannot see
@@ -629,11 +626,7 @@ async function boundary(root, head) {
   return first === head ? null : first;
 }
 
-/* --- analysis, run once at HEAD and once at the merge base --- */
-
-// What a check asks of a commit: the bytes kept in the parent as well, because
-// the report quotes them and resolves line numbers against them.
-const REVISION_READ = { withSource: true, timeout: GIT.checkTimeoutMs };
+/* --- what the findings are read off --- */
 
 /**
  * Every file git tracks, listed once for every reader in the check, or null where git refused the listing.
@@ -696,284 +689,31 @@ async function absentAt(root, mergeBase, dirs) {
 }
 
 /**
- * The examined files a language's tool collects as tests by where they sit,
- * asked of everything git tracks beside them (`tracked`), the way a scan asks it.
- *
- * Empty where no examined language has such a tool, and where git refused the
- * listing: the file is then read by what it holds alone.
+ * Every finding that is asked of a file's contents, a file's companion or a
+ * change's: the judge's, then the two obligations, which run no program and so
+ * the judge has none of.
  */
-function placedAmong(examined, tracked) {
-  if (tracked === null || !examined.some((c) => placeTestsOf(language(c.path)) !== null)) return new Set();
-  const listed = [...examined.map((c) => c.path), ...tracked].map((rel) => ({ rel, lang: language(rel) }));
-  return placedTests(listed);
-}
-
-/**
- * Whether the path a file had at the base is one that held source there.
- *
- * `notes.txt` renamed to `notes.py` held nothing a row was ever asked of, so
- * the file arrives as an added one does and every site in it is new. Read as a
- * base it would go to the fallback language: text that is no JavaScript is
- * rejected there, and text that is would be taken for sites the base held.
- */
-const heldSource = (file) => Boolean(file.from) && isSource(file.from);
-
 async function collect(root, run) {
-  const { examined, placed, areas, base, mode, added, capped, caveats, frameworks, capabilities, cochange } = run;
-  const areaFor = areaIndex(areas);
-  const ancestorsOf = ancestorsIndex(areas);
-  // Which directives each area's file had no room to state, recomputed from the
-  // same layout the writer uses so the map and the check cannot disagree. A
-  // hand-edited record with no globs throws from the renderer; a run that
-  // cannot recompute the set enforces what it always did rather than failing
-  // the whole check over a rendering question.
-  const droppedIn = new Map(
-    areas.map((a) => {
-      try {
-        return [a.path, droppedSlots(a, claimsIn(cochange, a.path))];
-      } catch {
-        return [a.path, new Map()];
-      }
-    })
-  );
-  // A blob is read by object name rather than by ref, so a pin file cannot
-  // name something else and have it read as source.
-  const head = base.head;
-
-  // Asked before anything is read, so a language nothing is claimed about costs
-  // no blob at either revision.
-  const claimed = examined
-    .map((file) => ({ file, lang: language(file.path) }))
-    .filter(({ lang }) => dimensionsFor([lang], { frameworks, capabilities, rows: ALL_DIMENSIONS }).length > 0);
-
-  const headWanted = new Map();
-  const baseWanted = new Map();
-  for (const { file, lang } of claimed) {
-    if (!file.tree) headWanted.set(file.path, { rel: file.path, lang });
-    // The base version is read with the rename map applied: at the merge base
-    // the new path does not exist, and a path hash cannot tell a rename from a
-    // delete plus an add. Only the head side is ever read from the tree, so no
-    // edit of an agent's can move the base it is judged against.
-    if (mode === "compare" && heldSource(file)) baseWanted.set(file.from, { rel: file.from, lang: language(file.from) });
+  const { caveats } = run;
+  const { findings, headRecords, droppedIn, missingEngines, missingGrammars, missingParser, missingStripper } = await judgeSites(root, run);
+  await addPairingFindings(root, findings, run, droppedIn, headRecords);
+  addCochangeFindings(root, findings, run, droppedIn);
+  // The scan says this on its own summary, and a check runs in CI where nobody
+  // read that. Without it a Flow file reads as a broken file.
+  if (missingStripper) {
+    caveat(caveats, CAVEATS.STRIPPER_MISSING, MISSING_STRIPPER);
+  }
+  // An engine that is not installed is every file of its languages at once.
+  // Each of those carries a caveat of its own above, and none says why or
+  // what to do: a check that examined files of another language now goes on
+  // for them rather than refusing over this (B41), so it says so once.
+  if (missingParser) {
+    caveat(caveats, CAVEATS.ENGINE_MISSING, `${missingParser}: ${remedyForMissing({ missingEngines, missingGrammars })}, then check again`);
   }
 
-  // The head tree is on disk while the base read runs and both are on disk
-  // through the loop below, so the guard that removes them opens before the
-  // first read rather than around the parse alone.
-  let atHead = null;
-  let atBase = null;
-  try {
-    // One read per revision rather than one per file: the committed side of every
-    // examined file is the same question asked of one commit, and asking it a
-    // file at a time spawned a `cat-file` that waited on the one before it.
-    atHead = await readAtRevision(root, head, [...headWanted.values()], REVISION_READ);
-    atBase = mode === "compare"
-      ? await readAtRevision(root, base.mergeBase, [...baseWanted.values()], { ...REVISION_READ, lazyFetch: true })
-      : null;
-    const headBlobs = new Map(atHead.files.map((f) => [f.rel, f]));
-    const baseBlobs = new Map((atBase?.files ?? []).map((f) => [f.rel, f]));
-    const headOverCap = new Set(atHead.missing.filter((m) => m.reason === "over size cap").map((m) => m.rel));
-
-    const jobs = [];
-    for (const { file, lang } of claimed) {
-      const atHeadBlob = headBlobs.get(file.path);
-      const read = file.tree
-        ? await treeSource(root, file.path)
-        : { source: atHeadBlob ? atHeadBlob.source : null, oversize: headOverCap.has(file.path) };
-      const source = read.source;
-      // Past the cap is the parser's own cause, which it never gets to answer:
-      // both readers stop at the size it skips at. Named as one that would not
-      // come back, it read as git or disk trouble, where the cause is a file
-      // nobody writes by hand.
-      if (source === null && read.oversize) {
-        const past = { kind: "oversize" };
-        caveat(caveats, unreadCode(past), `${file.path} ${unreadReason(past)}, so it was not checked`);
-        continue;
-      }
-      if (source === null) {
-        // One code for both, because either way the head version is what this
-        // run did not get; the sentence says which of the two it looked in.
-        caveat(
-          caveats,
-          CAVEATS.HEAD_UNREADABLE,
-          file.tree ? `could not read ${file.path} in the working tree` : `could not read ${file.path} at HEAD`
-        );
-        continue;
-      }
-      const job = { file, lang, source, abs: atHeadBlob?.abs ?? null, base: null, baseAbs: null };
-
-      if (mode === "compare" && heldSource(file)) {
-        const atMergeBase = baseBlobs.get(file.from);
-        // Without the base version every site in the file reads as new, which is
-        // the forgery this design exists to prevent. Say so and check nothing.
-        if (!atMergeBase) {
-          caveat(
-            caveats,
-            CAVEATS.BASE_UNREADABLE,
-            `could not read ${file.from} at the merge base, so ${file.path} was skipped`
-          );
-          continue;
-        }
-        job.base = atMergeBase.source;
-        job.baseAbs = atMergeBase.abs;
-      }
-      jobs.push(job);
-    }
-
-    const entries = [];
-    for (const job of jobs) {
-      // A file read from the working tree is the one side that arrives as bytes.
-      // The parser gets a copy rather than the live path, because the text every
-      // offset here is resolved against is the copy this run read.
-      // The head's facets say what kind of file both revisions are, so only the head is told where it sits.
-      entries.push({ rel: `head:${job.file.path}`, path: job.file.path, lang: job.lang, placed: placed.has(job.file.path), ...(job.abs ? { abs: job.abs } : { source: job.source }) });
-      // Under the path it had at the base, which is what picks the grammar: a
-      // `.ts` renamed to `.tsx` was parsed as TSX, where a generic arrow that
-      // is valid TypeScript is a syntax error, and the whole file was skipped.
-      if (job.base !== null) {
-        entries.push({ rel: `base:${job.file.from}`, path: job.file.from, lang: language(job.file.from), abs: job.baseAbs });
-      }
-    }
-
-    const { records: parsed, missingEngines, missingGrammars, missingParser, missingStripper } = await parseAll(entries, { withProgram: true });
-    const findings = [];
-
-    // Per area, as the fold holds them: a base one changed file adds is what
-    // the subclasses in another resolve through.
-    const declaredIn = new Map();
-    for (const job of jobs) {
-      const area = areaFor(job.file.path);
-      const headParse = parsed.get(`head:${job.file.path}`);
-      if (!area || !headParse?.ok || !headParse.program) continue;
-      const declared = declaredParents({
-        path: job.file.path,
-        lang: job.lang,
-        frameworks,
-        capabilities,
-        head: { program: headParse.program, source: headParse.text ?? job.source, comments: headParse.comments, facets: headParse.facets },
-      });
-      if (!declaredIn.has(area.path)) declaredIn.set(area.path, new Map());
-      const into = declaredIn.get(area.path);
-      for (const [key, parents] of declared) {
-        if (!into.has(key)) into.set(key, new Map());
-        for (const [self, parent] of parents) if (!into.get(key).has(self)) into.get(key).set(self, parent);
-      }
-    }
-
-    for (const job of jobs) {
-      const path = job.file.path;
-      const area = areaFor(path);
-      // A corpus row's site is the name itself, which needs no tree, so these
-      // are judged before the parse guards can skip the file.
-      const headParse = parsed.get(`head:${path}`);
-      for (const row of CORPUS_ROWS) {
-        // The same fallback the tree rows get: an area with no slot for the
-        // filename claim is one where nothing classified, not one that declined
-        // the convention, and the nearest enclosing area that states one
-        // measured a population this directory sits inside (`slotFor`).
-        const slot = slotFor(area, row.key, ancestorsOf);
-        const named = filenameFinding(row, job, slot?.from ? { ...area, dimensions: [slot.dim] } : area, capped, {
-          dropped: droppedOf(droppedIn, area, row.key),
-          // Null where the file went unread, which is a kind a narrowed row
-          // declines to guess. The caveat below says the file went unread.
-          facets: headParse?.facets ?? null,
-          from: slot?.from ?? null,
-        });
-        if (named) findings.push(named);
-      }
-
-      if (!headParse || !headParse.ok || !headParse.program) {
-        caveat(caveats, unreadCode(headParse), `${path} ${unreadReason(headParse)}, so it was not checked`);
-        continue;
-      }
-      if (headParse.oneBranch) {
-        caveat(caveats, CAVEATS.HEAD_ONE_BRANCH, `${path} was read with one branch of each #if, so its other branches were not checked`);
-      }
-
-      // The path the file had at the base, so a rename keeps every identity;
-      // introduced.mjs says why the line never is one.
-      const keyPath = job.file.from || path;
-      const baseParse = job.base === null ? undefined : parsed.get(`base:${job.file.from}`);
-      const baseUsable = !baseParse || (baseParse.ok && baseParse.program);
-      // A base version that exists but will not parse is not an empty base
-      // version. Treating it as one would charge the author with every site the
-      // file already held.
-      if (!baseUsable) {
-        caveat(caveats, CAVEATS.BASE_UNPARSED, `${path} did not parse at the merge base, so it was skipped`);
-        continue;
-      }
-
-      const introduced = newlyIntroduced({
-        area,
-        ancestorsOf,
-        path,
-        keyPath,
-        lang: job.lang,
-        frameworks,
-        capabilities,
-        // The text each tree was read from, which for a C# file read with one branch is not the file as written.
-        head: { program: headParse.program, source: headParse.text ?? job.source, comments: headParse.comments, stripped: headParse.stripped, facets: headParse.facets },
-        base: mode === "added-lines" || !baseParse ? null : { program: baseParse.program, source: baseParse.text ?? job.base, comments: baseParse.comments, stripped: baseParse.stripped },
-        addedLines: mode === "added-lines" ? (added && added.get(path)) || [] : null,
-        parents: area ? declaredIn.get(area.path) : undefined,
-      });
-
-      for (const f of introduced) {
-        // The area's own slot, or the nearest enclosing area's that states one,
-        // and outside every area nothing was measured at all, which is what the
-        // NIT is for. Which slot speaks and how far it is trusted are
-        // `verdict.mjs`'s (H24, H46).
-        const slot = slotFor(area, f.dimension, ancestorsOf);
-        if (area && !slot) continue;
-        if (slot && outsideScope(slot.dim, path)) continue;
-        const verdict = verdictFor({ path, oldPath: job.file.from }, slot, { area, capped, dropped: droppedOf(droppedIn, area, f.dimension) });
-        findings.push(
-          findingOf({
-            ...verdict,
-            path,
-            oldPath: job.file.from === path ? null : job.file.from,
-            line: f.line,
-            area: area ? area.path : null,
-            dimension: f.dimension,
-            ...(slot && !slot.from ? spokenClaim(f.claim, area, slot.dim) : { claim: f.claim }),
-            precision: f.precision,
-            where: f.where,
-            snippet: f.text,
-          })
-        );
-      }
-
-    }
-
-    // A spec this branch wrote empty answers no obligation, as it answers none
-    // in the map. Only the files this run parsed are known; the rest keep the
-    // answer their names give.
-    const headRecords = new Map(jobs.map((job) => [job.file.path, parsed.get(`head:${job.file.path}`)]));
-    await addPairingFindings(root, findings, run, droppedIn, headRecords);
-    addCochangeFindings(root, findings, run, droppedIn);
-    // The scan says this on its own summary, and a check runs in CI where nobody
-    // read that. Without it a Flow file reads as a broken file.
-    if (missingStripper) {
-      caveat(caveats, CAVEATS.STRIPPER_MISSING, MISSING_STRIPPER);
-    }
-    // An engine that is not installed is every file of its languages at once.
-    // Each of those carries a caveat of its own above, and none says why or
-    // what to do: a check that examined files of another language now goes on
-    // for them rather than refusing over this (B41), so it says so once.
-    if (missingParser) {
-      caveat(caveats, CAVEATS.ENGINE_MISSING, `${missingParser}: ${remedyForMissing({ missingEngines, missingGrammars })}, then check again`);
-    }
-
-    // The facets alone: a record holds its tree, which nothing past here reads.
-    const headFacets = new Map([...headRecords].map(([path, record]) => [path, record?.ok ? record.facets : null]));
-    return { findings, missingParser, missingEngines, missingGrammars, headFacets };
-  } finally {
-    // The sources the report quotes are held in the parent, so nothing past
-    // here needs the files: leaving them until the run ends would keep two
-    // copies of every examined file in the temporary directory.
-    atHead?.dispose();
-    atBase?.dispose();
-  }
+  // The facets alone: a record holds its tree, which nothing past here reads.
+  const headFacets = new Map([...headRecords].map(([path, record]) => [path, record?.ok ? record.facets : null]));
+  return { findings, missingParser, missingEngines, missingGrammars, headFacets };
 }
 
 /**
@@ -1097,113 +837,6 @@ function addCochangeFindings(root, findings, { rows = [], pending, areas, capped
   }
 }
 
-// The rows whose site is the filename, found by kind rather than by key, so a
-// second corpus row is enforced the day it is declared instead of stating in
-// the map and enforcing nothing (the H12 asymmetry, structurally closed).
-const CORPUS_ROWS = rowsOfKind("corpus");
-
-// A slot no gate stated speaks as the count its area file prints for it: the majority's sentence alone reads as advice.
-// That line ends on the gate, so its finding carries `toldInClaim` and no writer repeats the NIT's reason under it.
-const spokenClaim = (claim, area, dim) =>
-  statedSide(dim).states === null ? { claim: unstatedLine(area, dim, claim), toldInClaim: true } : { claim };
-
-/** How an area's file dropped this slot, `named` or `unnamed`, or false where it printed it. */
-function droppedOf(droppedIn, area, key) {
-  return (area && droppedIn?.get(area.path)?.get(key)) || false;
-}
-
-/**
- * A corpus row's site is the name itself, which no tree walk sees. A file
- * this branch created answers it outright; a rename answers it only when the
- * name changed class, because the old name predates the branch and a same-class
- * rename kept the convention.
- */
-function filenameFinding(row, job, area, capped, { dropped = false, facets = null, from = null } = {}) {
-  const path = job.file.path;
-  const nameDim = area && (area.dimensions || []).find((d) => d.key === row.key);
-  if (!nameDim || typeof nameDim.learned !== "string" || !row.classes.includes(nameDim.learned)) return null;
-  if (outsideScope(nameDim, path)) return null;
-  // The class was learned over one kind of file, so the other kind expressed no
-  // opinion about it. A file this run could not read carries no facets, and its
-  // kind is unknown rather than the one an absent facet spells: reading it as a
-  // module judged an unread component at MUST-FIX, one line under the caveat
-  // saying the file was not checked.
-  if (row.splitBy && typeof nameDim.learnedKind === "string") {
-    if (facets === null || row.splitBy({ facets }) !== nameDim.learnedKind) return null;
-  }
-  // A name spelling no class at all is a site with no vote, and it was the
-  // violation this could not see: only a name spelling a different class was
-  // caught. The two names that spell every class are still not sites.
-  if (!row.isSite(path, facets)) return null;
-  const cls = row.classify(path);
-  const renamedFrom = job.file.from;
-  // A rename answers the claim only where the name changed what it says. Two
-  // names can both classify to null for opposite reasons, so the comparison is
-  // over the pair: `index.ts` is not a site and `TMP_FILE.ts` spells no class,
-  // and comparing null against null read that rename as no change at all.
-  const answers =
-    !renamedFrom ||
-    (renamedFrom !== path &&
-      (row.isSite(renamedFrom, facets) !== row.isSite(path, facets) || row.classify(renamedFrom) !== cls));
-  if (!answers || cls === nameDim.learned) return null;
-  // A name spelling no class is the omission, and an omission is reported only
-  // where the map stated the claim: "name this file differently" is advice, and
-  // on a row the gates suppressed it is advice the map itself refuses to print.
-  // A name spelling a different class is the count speaking and is reported
-  // either way.
-  if (cls === null && statedSide(nameDim).states === null) return null;
-  const oldPath = renamedFrom && renamedFrom !== path ? renamedFrom : null;
-  // Capped at FIX where the sentence came from an area above: that area's file
-  // is not delivered here, so the map did not tell this file's author.
-  const verdict = verdictFor({ path, oldPath }, { dim: nameDim, from }, { area, capped, dropped });
-  return findingOf({
-    ...verdict,
-    path,
-    oldPath,
-    line: 1,
-    area: area.path,
-    dimension: row.key,
-    // Worded by the row's owner, which also knows the kind the narrowing left
-    // out and the two rules the template alone cannot carry.
-    ...spokenClaim(claimFor(row, nameDim.learned, nameDim.narrowed === true ? nameDim.learnedKind : undefined), area, nameDim),
-    precision: nameDim.precision ?? "precise",
-    snippet: path.slice(path.lastIndexOf("/") + 1),
-  });
-}
-
-/**
- * Why a file went unread, in the scan's own vocabulary and with the same four
- * causes kept apart, because the reader's next move differs for each: a crash
- * is this tool's problem, rejected syntax is the branch's own code, the cap is
- * a generated file nobody writes by hand, and the rest is this tool or the
- * filesystem. A rejected record says what its engine's rejection means, and a
- * grammar's is worded as this tool's limit under the same code.
- *
- * The sentence and the code sit in one table, so the split a human reads and
- * the split anything else branches on can never name different causes.
- */
-const UNREAD = {
-  crashed: { phrase: "crashed", code: CAVEATS.HEAD_CRASHED },
-  oversize: { phrase: "skipped", code: CAVEATS.HEAD_OVERSIZE },
-  rejected: { phrase: "syntaxErrors", code: CAVEATS.HEAD_REJECTED },
-};
-
-// A record naming none of the three, and no record at all, are one answer:
-// this tool or the filesystem could not produce the file.
-const UNREAD_ELSE = { phrase: "failed", code: CAVEATS.HEAD_UNPARSED };
-
-const unreadOf = (parse) => UNREAD[parse && parse.kind] ?? UNREAD_ELSE;
-
-/** The cause as a sentence. This surface names one file, so it is singular. */
-export function unreadReason(parse) {
-  return unexaminedPhrase(unreadOf(parse).phrase, 1, parse?.rejects);
-}
-
-/** The same cause as a code, for a reader that does not read the sentence. */
-export function unreadCode(parse) {
-  return unreadOf(parse).code;
-}
-
 /* --- severity --- */
 
 /**
@@ -1213,7 +846,7 @@ export function unreadCode(parse) {
  * could not be asked about the pinned commit or the base, which is no reading
  * of the map at all.
  */
-async function staleness(root, facts, base, unreadable = null) {
+export async function staleness(root, facts, base, unreadable = null) {
   if (unreadable) return { reason: "the map on disk could not be read" };
   if (!facts) return { reason: "no map on disk" };
   if (facts.suppressAll) return { reason: "the scan was truncated, so no directive was stated" };
@@ -1229,89 +862,28 @@ async function staleness(root, facts, base, unreadable = null) {
   // the ref's tip: its own fork point with HEAD is itself, including on a
   // depth-1 clone where `merge-base` cannot see it, so the drift range is the
   // one the name would have given.
-  const state = await resolveBaseline(root, { baseRef: base.mergeBase ?? base.sha, head: base.head, driftOnly: true });
+  const state = await resolveBaseline(root, { baseRef: base.mergeBase ?? base.sha, head: base.head, driftOnly: true, asked: ASKED_LANGS });
   if (state.status === "unpinned") return { reason: "no baseline pinned" };
   if (state.status === "pin-unreadable") return { reason: `the pin on disk could not be read because ${state.unreadable}` };
   if (state.status === "unreachable") return { reason: "the pinned baseline commit is unreachable" };
   if (!state.drift) return { reason: state.baseRefReason || "drift could not be measured" };
 
-  let mapped = 0;
-  for (const area of state.areas.values()) mapped += area.files.size;
-  if (!mapped) return { reason: "the pinned population is empty" };
+  if ([...state.areas.values()].every((area) => area.files.size === 0)) return { reason: "the pinned population is empty" };
 
-  const share = state.drift.total / mapped;
+  const { total: changed, mapped } = state.drift;
+  // A pin may hold files and none a claim is asked of, Terraform alone, and then nothing it holds can drift.
+  const share = changed / Math.max(mapped, 1);
   // The counts travel whichever side of the cliff this is: below it the caller
   // has nothing else to say how far the map has moved, and it was measured,
   // compared once and thrown away.
-  const drift = { changed: state.drift.total, mapped, share };
+  const drift = { changed, mapped, share };
   if (share >= CHECK.driftShare) {
-    return { reason: `${state.drift.total} of ${mapped} mapped files changed since the pin`, drift };
+    return { reason: `${changed} of ${mapped} mapped files changed since the pin`, drift };
   }
   return { reason: null, drift };
 }
 
 /* --- surroundings --- */
-
-/**
- * The areas one area sits inside, nearest first.
- *
- * A dimension that finds zero sites in an area produces no slot at all, so an
- * area whose baseline held no site of a construct has no sentence to ask and
- * the first one it ever sees is unaskable, at any severity. That is blinder
- * than an uncovered file, which at least gets the model-default NIT. The
- * ancestor's sentence was measured over a population this directory sits
- * inside, which is the smallest honest thing to fall back to.
- *
- * Built once per area list rather than per file: the lookup sits inside a
- * per-file loop and a repository's areas are a fixed list per run.
- */
-function ancestorsIndex(areas = []) {
-  const up = new Map();
-  // A record somebody edited by hand can carry an area with no path at all, and
-  // this runs before anything reads one, so an entry without a path is passed over.
-  for (const a of areas.filter((x) => x && typeof x.path === "string")) {
-    const above = areas
-      .filter((o) => o && typeof o.path === "string")
-      .filter((o) => o.path !== a.path && (o.path === "." || a.path.startsWith(`${o.path}/`)))
-      // Nearest first: the longest matching prefix is the closest enclosing
-      // area, and the repository root is furthest of all.
-      .sort((x, y) => (x.path === "." ? 1 : y.path === "." ? -1 : y.path.length - x.path.length));
-    up.set(a.path, above);
-  }
-  return (area) => (area ? up.get(area.path) ?? [] : []);
-}
-
-/**
- * One path as it stands on disk, as `{ source, oversize }`, the source null
- * where it was not read and `oversize` saying whether the cap was why.
- *
- * Resolved rather than joined. The scan refuses to write through a link out of
- * the repository, and this reads, so it refuses to read through one: the text
- * a dimension matches reaches a report the agent reads back, and a link is
- * enough to put a file from anywhere on the machine in it.
- */
-async function treeSource(root, path) {
-  const unread = { source: null, oversize: false };
-  const abs = safeResolve(root, path);
-  if (abs === null) return unread;
-  // One handle, opened once and asked its own size: a path stat'd and then read
-  // is two lookups of a name, and the file behind the name can be replaced
-  // between them. The bound is the one the committed side reads under, because
-  // the two sides disagreeing on what is too big is what `limits.mjs` stops.
-  // `O_NONBLOCK`, or a fifo at the path waits for a writer that never comes.
-  let handle = null;
-  try {
-    handle = await open(abs, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    const info = await handle.stat();
-    if (!info.isFile()) return unread;
-    if (info.size > MAX_FILE_BYTES) return { source: null, oversize: true };
-    return { source: await handle.readFile("utf8"), oversize: false };
-  } catch {
-    return unread;
-  } finally {
-    await handle?.close();
-  }
-}
 
 // The check's own bounds on a git call, read at the call: a test sets them.
 const bounds = () => ({ maxBytes: GIT.checkMaxBytes, timeout: GIT.checkTimeoutMs });

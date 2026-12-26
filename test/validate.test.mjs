@@ -588,6 +588,21 @@ test("a path a plugin manifest names has to exist and stay inside that plugin", 
   ]);
 });
 
+test("the module a plugin runs inside Claude Code is one file it ships", (t) => {
+  const dir = marketplace(t);
+  const at = join(dir, "plugins", "second", "hooks");
+  const hooks = { UserPromptSubmit: [{ hooks: [{ type: "prompt", prompt: "x" }] }] };
+  const declaring = (modules) => {
+    writeFileSync(join(at, "hooks.json"), JSON.stringify({ modules, hooks }));
+    return validate(dir);
+  };
+  assert.deepEqual(declaring(["./register.mjs"]), ["plugins/second/hooks/hooks.json modules names ./register.mjs, which that plugin does not ship"]);
+  writeFileSync(join(at, "register.mjs"), "export const register = () => {};\n");
+  assert.deepEqual(declaring(["./register.mjs"]), []);
+  assert.deepEqual(declaring(["../../anatomiya/hooks/hooks.json"]), ["plugins/second/hooks/hooks.json modules names ../../anatomiya/hooks/hooks.json, which is outside that plugin"]);
+  for (const modules of ["./register.mjs", [], ["./register.mjs", "./other.mjs"]]) assert.deepEqual(declaring(modules), ["plugins/second/hooks/hooks.json modules is not a list of one path"]);
+});
+
 test("a hook may not run a file outside its own plugin", (t) => {
   const dir = marketplace(t);
   writeFileSync(

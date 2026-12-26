@@ -5,6 +5,7 @@ import { ALL_DIMENSIONS } from "../plugins/anatomiya/lib/dimensions.mjs";
 import { PAIRINGS, applyPairings } from "../plugins/anatomiya/lib/pairing.mjs";
 import { parseAll } from "../plugins/anatomiya/lib/parse.mjs";
 import { declOf, engineOf } from "../plugins/anatomiya/lib/langs.mjs";
+import { parseLexicalFile } from "../plugins/anatomiya/lib/lexical-file.mjs";
 import { needsRuby } from "./ruby-available.mjs";
 import { REACT_HOOKS } from "../plugins/anatomiya/lib/dimensions-jsx.mjs";
 import { COLUMN_TYPE, DATA_CALLS, FRAMEWORK } from "../plugins/anatomiya/lib/dimensions-rails.mjs";
@@ -190,6 +191,9 @@ container = document.createElement("div")`,
       // No `?.` form exists in a write position or for a bare assertion.
       `function g(o) { o!.r = 3 }`,
       `function f(x) { return x! }`,
+      // Nor does one compile as an index or a computed key.
+      `const a = ids[b!.c]`,
+      `const a = { [b!.c]: 1 }`,
     ],
   },
   absent_is_null: {
@@ -747,6 +751,43 @@ container = document.createElement("div")`,
       { lang: "kotlin", source: `fun m() {\n    try { a() } catch (_: E) { }\n}\n` },
     ],
   },
+  callable_naming_case: {
+    lang: "python",
+    applicable: [
+      `def total_price():
+    pass
+`,
+      { source: `class A:
+    def keyPress(self):
+        def _to_text():
+            pass
+`, sites: 2 },
+      { lang: "php", source: `<?php
+class A
+{
+    function get_name() {}
+}
+` },
+    ],
+    inapplicable: [
+      `class A:
+    def __init_subclass__(cls):
+        pass
+
+    def run(self):
+        pass
+`,
+      { lang: "php", source: `<?php
+function array_first() {}
+` },
+      { lang: "php", source: `<?php
+class A
+{
+    function __callStatic($n, $a) {}
+}
+` },
+    ],
+  },
   class_inherits: {
     lang: "python",
     applicable: [
@@ -864,6 +905,101 @@ container = document.createElement("div")`,
       { lang: "rust", source: `fn b() {\n    map.get("/saved-items");\n}\n` },
     ],
   },
+
+  // --- dimensions-lexical.mjs ---
+  file_opening: {
+    lang: "swift",
+    applicable: [
+      { source: `// Copyright 2026 A\nimport B\n`, sites: 1 },
+      `// Reads the cache.\nimport B\n`,
+      `import B\n`,
+      { lang: "shell", source: `#!/bin/sh\n# Builds it.\nmake\n`, sites: 1 },
+      { lang: "c", source: `/* SPDX-License-Identifier: MIT */\nint a;\n` },
+    ],
+    inapplicable: [`\n\n`, { lang: "shell", source: `#!/bin/sh\n` }],
+  },
+  header_guard: {
+    lang: "c",
+    applicable: [
+      { rel: "src/a.h", source: `/* A. */\n#pragma once\nint a(void);\n`, sites: 1 },
+      { rel: "src/b.h", source: `#ifndef B_H\n#define B_H\nint b(void);\n#endif\n`, sites: 1 },
+      { rel: "src/c.hpp", lang: "cpp", source: `#if !defined(C_H)\n#define C_H\n#endif\n` },
+      { rel: "src/h.hh", lang: "cpp", source: `#pragma once\nint h(int a);\n` },
+      { rel: "src/i.tcc", lang: "cpp", source: `\ufeff#pragma once\nint i(int a);\n`, sites: 1 },
+    ],
+    inapplicable: [
+      { rel: "src/d.h", source: `int d(void);\n` },
+      // Two names: a feature test, and no guard.
+      { rel: "src/e.h", source: `#ifndef HAVE_E\n#define E 1\n#endif\n` },
+      { rel: "src/f.c", source: `#pragma once\nint f;\n` },
+      { rel: "src/g.h", source: `/*\n#pragma once\n*/\nint g;\n` },
+    ],
+  },
+  definition_naming_case: {
+    lang: "c",
+    applicable: [
+      { source: `int read_name(void) { return 0; }\nint _readName(void) { return 0; }\n`, sites: 2 },
+      { lang: "shell", source: `read_name() { :; }\n` },
+      { lang: "cpp", source: `class A {\n  void readName() { }\n};\n`, sites: 1 },
+      { source: `int return_value(void) { return 0; }\n`, sites: 1 },
+      { lang: "zig", source: `fn readName(a: u8) u8 {\n    return a;\n}\n`, sites: 1 },
+    ],
+    inapplicable: [
+      `int read(void) { return 0; }\n`,
+      `int READ_NAME(void) { return 0; }\n`,
+      { lang: "cpp", source: `class ReadName {\n  ReadName() { }\n};\n` },
+      { lang: "cpp", source: `Outer::ReadName::ReadName(int a) : a_(a) {\n}\n` },
+      { lang: "cpp", source: `class Outer::ReadName {\n  ReadName(int a) : a_(a) {}\n};\n` },
+      { lang: "cpp", source: `struct promise_type {\n  Task get_return_object() { return {}; }\n  void unhandled_exception() {}\n};\n` },
+      { lang: "zig", source: `pub fn RingBuffer(comptime T: type, comptime size: usize) type {\n    return struct { a: [size]T };\n}\n` },
+      `int DllMain(void) { return 1; }\n`,
+      { lang: "cpp", source: `extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {\n  return 0;\n}\n` },
+      { rel: "tests/test_read_name.c", source: `int read_name(void) { return 0; }\n` },
+    ],
+  },
+  script_stops_on_error: {
+    lang: "shell",
+    applicable: [`#!/bin/sh\nmake\n`, `#!/usr/bin/env bash\nset -euo pipefail\n`, `#!/bin/bash -e\nmake\n`, `#!/bin/bash\nset -o errexit\nmake\n`, `#!/bin/zsh\nmake\n`],
+    inapplicable: [`# sourced\nread_name() { :; }\n`, `#!/usr/bin/env python3\n`],
+  },
+  type_base: {
+    lang: "swift",
+    applicable: [
+      `class A: Base {}\n`,
+      { source: `enum A: Int, Codable {\n  case b\n}\n`, sites: 1 },
+      { lang: "dart", source: `class A extends Base {}\n` },
+      { lang: "elixir", source: `defmodule A do\n  use GenServer\nend\n` },
+    ],
+    inapplicable: [`class A {}\n`, `func a() {}\n`, `enum A: String {\n  case b\n}\n`, { rel: "Tests/ATests.swift", source: `import XCTest\nclass ATests: XCTestCase {\n  func testA() {}\n}\n` }],
+  },
+  function_doc_comment: {
+    lang: "swift",
+    applicable: [
+      { source: `func a() {}\n\nclass B {\n  /// Runs.\n  func c() {}\n}\n`, sites: 2 },
+      { lang: "shell", source: `# Builds.\nbuild() { :; }\n` },
+      { lang: "clojure", source: `(defn add\n  "Adds."\n  [a] a)\n` },
+      // A name repositories agree on for a constructor is a function's all the same.
+      { lang: "perl", source: `package A;\nsub new { return bless {}, shift; }\n` },
+      { lang: "zig", source: `const A = struct {\n    pub fn init() A {\n        return .{};\n    }\n};\n` },
+      { lang: "lua", source: `local zip = {}\nfunction zip.zip(a)\n  return a\nend\n` },
+      { lang: "dart", source: `class A {\n  int of(A a) { return a.b; }\n}\n` },
+    ],
+    inapplicable: [
+      `private func a() {}\n`,
+      `class A {}\n`,
+      { lang: "shell", source: `_build() { :; }\n` },
+      // A constructor, by each language's own spelling, and C++'s destructor.
+      { source: `class A {\n  init() {}\n  convenience init(b: Int) { self.init() }\n}\n` },
+      { lang: "cpp", source: `struct A {\n  A() {}\n  explicit A(int b) : c(b) {}\n  ~A() {}\n};\nshop::B::B() {}\nB::~B() {}\n` },
+      { lang: "c", rel: "src/k.h", source: `class A {\n  A() {}\n};\n` },
+      { lang: "dart", source: `class A {\n  A(int b) { c = b; }\n  A.of(int b) { c = b; }\n  factory A.empty() { return A(0); }\n}\n` },
+      { lang: "groovy", source: `class A {\n  A(int b) { c = b }\n}\n` },
+      { lang: "powershell", source: `class A {\n  A() { $this.b = 1 }\n}\n` },
+      { lang: "scala", source: `class A(b: Int) {\n  def this() = { this(1) }\n}\n` },
+      { lang: "solidity", source: `contract A {\n  constructor(uint b) {\n    c = b;\n  }\n}\n` },
+      { rel: "Tests/ATests.swift", source: `import XCTest\nclass ATests: XCTestCase {\n  func testA() {}\n}\n` },
+    ],
+  },
 };
 
 /**
@@ -894,11 +1030,12 @@ const PAIRING_WITNESSES = Object.fromEntries(
   ])
 );
 
-// By the engine that reads the row's language: one of the three needs a Ruby on the machine.
+// By the engine that reads the row's language: one of the four needs a Ruby on the machine.
 const keysFor = (engine) => Object.keys(WITNESSES).filter((k) => engineOf(WITNESSES[k].lang) === engine);
 const jsKeys = keysFor("oxc");
 const rubyKeys = keysFor("prism");
 const treeKeys = keysFor("tree-sitter");
+const lexicalKeys = keysFor("lexical");
 
 // The extension `materialise` will actually give this source, not a second copy
 // of the table. The parse worker picks its grammar from the name, so a private
@@ -1009,6 +1146,52 @@ test("every Ruby predicate sees the file its sentence claims, and only that one"
 
 test("every tree-sitter predicate sees the file its sentence claims, and only that one", async () => {
   assert.deepEqual(await witnessProblems(treeKeys), []);
+});
+
+test("every lexical predicate sees the file its sentence claims, and only that one", async () => {
+  assert.deepEqual(await witnessProblems(lexicalKeys), []);
+});
+
+test("each lexical row answers its site with the side its sentence states", () => {
+  const answer = (key, rel, source, lang) => {
+    const hits = parseLexicalFile(source, rel, lang).hits[key] ?? [];
+    assert.equal(hits.length, 1, `${key} in ${JSON.stringify(source)}`);
+    return hits[0].class ?? hits[0].conforming;
+  };
+  const script = (line, stops) => ["script_stops_on_error", "bin/a.sh", "shell", `#!/bin/bash\n${line}\nmake\n`, stops];
+  for (const [key, rel, lang, source, want] of [
+    ["file_opening", "src/a.c", "c", "/* SPDX-License-Identifier: MIT */\nint a;\n", "a license or copyright comment"],
+    ["file_opening", "src/a.c", "c", "// Reads the cache.\nint a;\n", "a comment other than a license"],
+    ["file_opening", "src/a.c", "c", "int a;\n", "code, with no comment to a reader ahead of it"],
+    ["header_guard", "src/a.h", "c", "#pragma once\nint a(void);\n", "#pragma once"],
+    ["header_guard", "src/a.h", "c", "#ifndef A_H\n#define A_H\nint a(void);\n#endif\n", "an #ifndef guard"],
+    ["definition_naming_case", "src/a.c", "c", "int read_name(void) { return 0; }\n", "snake_case"],
+    ["definition_naming_case", "src/a.c", "c", "int readName(void) { return 0; }\n", "camelCase"],
+    ["definition_naming_case", "src/a.c", "c", "int ReadName(void) { return 0; }\n", "PascalCase"],
+    ["type_base", "a/A.swift", "swift", "class A: Base {}\n", "Base"],
+    ["type_base", "lib/a.ex", "elixir", "defmodule A do\n  use GenServer\nend\n", "GenServer"],
+    ["function_doc_comment", "a/A.swift", "swift", "/// Runs.\nfunc run() {}\n", true],
+    ["function_doc_comment", "a/A.swift", "swift", "func run() {}\n", false],
+    ["script_stops_on_error", "bin/a.sh", "shell", "#!/bin/sh -e\nmake\n", true],
+    ...["set -e", "set -euo pipefail", "set -o errexit", "set -o nounset -o errexit", "set -uo pipefail -e", "set -x; set -e"].map((line) => script(line, true)),
+    // The last sets it only where the test ahead of it passes.
+    ...["make", "set +e", "set -- -e", "set -o noclobber", "# set -e", '[ -n "$CI" ] && set -e'].map((line) => script(line, false)),
+  ]) {
+    assert.equal(answer(key, rel, source, lang), want, `${key} in ${JSON.stringify(source)}`);
+  }
+});
+
+test("a lexical row is asked of no language whose reader was never held against a parser", () => {
+  const scored = ["c", "clojure", "cpp", "dart", "elixir", "erlang", "groovy", "haskell", "julia", "lua", "objectivec", "ocaml", "perl", "powershell", "r", "scala", "shell", "solidity", "swift", "zig"];
+  const langsOf = (key) => ALL_DIMENSIONS.find((d) => d.key === key).langs;
+  const leftOut = (key) => scored.filter((id) => !langsOf(key).includes(id));
+  for (const key of lexicalKeys) assert.deepEqual(langsOf(key).filter((id) => !scored.includes(id)), [], key);
+  assert.deepEqual(langsOf("definition_naming_case"), ["c", "cpp", "lua", "r", "shell", "zig"]);
+  assert.deepEqual(langsOf("header_guard"), ["c", "cpp"]);
+  assert.deepEqual(langsOf("script_stops_on_error"), ["shell"]);
+  assert.deepEqual(langsOf("type_base"), ["c", "cpp", "dart", "elixir", "groovy", "scala", "solidity", "swift"]);
+  assert.deepEqual(leftOut("file_opening"), ["clojure", "elixir", "julia", "solidity"]);
+  assert.deepEqual(leftOut("function_doc_comment"), ["erlang", "julia", "objectivec", "ocaml"]);
 });
 
 test("every obligation counts its producer, and asks nothing of a repository with no companion of that shape", () => {

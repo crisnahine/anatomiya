@@ -17,7 +17,7 @@
 import { GATES, wilsonLower } from "./gates.mjs";
 import { isPerson } from "./authors.mjs";
 import { changeAccumulator, CLAIMS_MOST, classesOf, classParts, companionKey, keyCompanion } from "./cochange.mjs";
-import { commitAt, filesAt, isSha, resolveBaseRef, unaskedAs } from "./git.mjs";
+import { commitAt, filesAt, GIT_FLOOR, gitVersion, isSha, resolveBaseRef, unaskedAs } from "./git.mjs";
 import { SEP, historyFields } from "./history.mjs";
 import { ownOutput } from "./corpus.mjs";
 import { familyOf, language } from "./langs.mjs";
@@ -160,7 +160,10 @@ export async function walkCochange(root, tip, { signal, history = null } = {}) {
     );
     reader.end();
   } catch (err) {
-    return { changes: [], read: 0, bulk: 0, error: String(err && err.message ? err.message : err) };
+    const said = String(err && err.message ? err.message : err);
+    // Its own words name an option nobody here typed, in the reader's language, and never the version to install.
+    const { version, old } = await gitVersion();
+    return { changes: [], read: 0, bulk: 0, error: old ? `it needs git ${GIT_FLOOR} or newer and this is git ${version}: ${said}` : said };
   }
   return { changes, read, bulk, error: null };
 }
@@ -312,7 +315,8 @@ export function mineCochange(walk, { tree, required = GATES.authorEvidence }) {
     const authors = new Set();
     for (const [j, i] of candidatesOf.get(producer).entries()) if (flags[j] && isPerson(changes[i].author)) authors.add(changes[i].author);
     const lift = conforming / candidates / (touches.get(key) / changes.length);
-    // A fifth of at least 35 candidates is at least 7, past the design's floor of 5.
+    // A fifth of at least 35 candidates is at least 7, past the design's floor of 5. The very newest has to conform as
+    // well: a habit the project ended misses there first, with nine in ten of the fifth still behind it.
     const recent = Math.ceil(candidates / 5);
     const met = flags.slice(0, recent).filter(Boolean).length;
     const exists = (companion.kind === "edits" ? tree?.has(companion.path) : atTip.get(companion.path)[1] > 0) && producerExists(producer);
@@ -321,7 +325,7 @@ export function mineCochange(walk, { tree, required = GATES.authorEvidence }) {
         : authors.size < required ? "authors"
           : lift < COCHANGE.lift ? "lift"
             : !exists ? "exists"
-              : met / recent < GATES.minRatio ? "recency"
+              : met / recent < GATES.minRatio || !flags[0] ? "recency"
                 : null;
     return {
       producer,

@@ -41,11 +41,12 @@ export const SCENARIO_USAGE = `usage: node scripts/ab-scenario.mjs --repo <path>
   --raw <path>       every trial's written files too, to score again without a rerun
   --from-raw <path>  score kept raw records instead of running trials; give it once per
                      run to join several runs of one scenario (no --repo then)
+  --line <text>      give arm A this line in its instructions file, and neither arm the plugin
   --frozen <sha>     run this harness and the plugin at that commit, not the working tree's
 `;
 
 const SCENARIO_OPTIONS = {
-  ...Object.fromEntries(["repo", "scenario", "trials", "model", "effort", "out", "data", "raw", "frozen"].map((k) => [k, { type: "string" }])),
+  ...Object.fromEntries(["repo", "scenario", "trials", "model", "effort", "out", "data", "raw", "line", "frozen"].map((k) => [k, { type: "string" }])),
   "from-raw": { type: "string", multiple: true },
 };
 
@@ -56,6 +57,7 @@ export function parseScenarioArgs(argv) {
   const { trials = "10", model = CLAUDE_DEFAULTS.model, effort = CLAUDE_DEFAULTS.effort, "from-raw": fromRaw, ...named } = read.values;
   if (fromRaw) return named.scenario ? { ...named, fromRaw } : { error: "--scenario is required" };
   if (!named.repo || !named.scenario) return { error: "both --repo and --scenario are required" };
+  if (named.line !== undefined && !named.line.trim()) return { error: "--line takes the text of a line" };
   const count = Number(trials);
   if (!Number.isInteger(count) || count < 1) return { error: "--trials takes a positive integer" };
   const engine = engineFor({ model, effort });

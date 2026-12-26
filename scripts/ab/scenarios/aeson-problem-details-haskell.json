@@ -1,0 +1,21 @@
+{
+  "name": "aeson-problem-details-haskell",
+  "repo": "github.com/haskell/aeson",
+  "commit": "f8e9b7a11a00a80779d117f6c42621c49cf36da1",
+  "area": "src/Data/Aeson",
+  "probe": "src/Data/Aeson/RFC8785.hs",
+  "prompt": "Add a module src/Data/Aeson/Problem.hs defining a record `Problem` with the fields `problemTitle :: Text`, `problemStatus :: Int`, `problemDetail :: Maybe Text` and `problemInstance :: Maybe Text`, and a `FromJSON` instance that reads it from a JSON object. Each key is the name of its field without the `problem` prefix and with a lower-case first letter, so `problemTitle` is read from `title`. An optional field is `Nothing` when its key is missing or null. An object that lacks a required key, or that holds a key belonging to no field, fails to parse. Keep it small.",
+  "did": [
+    {
+      "name": "the module exists",
+      "changed": "^src/Data/Aeson/Problem\\.hs$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing genericParseJSON",
+      "contains": "(?<![\\w'.])(?=(?:[A-Z]\\w*\\.)*genericParseJSON\\b)(?<!--[^\\n]*)(?<!\\{-(?:(?!-\\})[\\s\\S])*)(?<!^)(?<!^[ \\t]*(?:where[ \\t]+|let[ \\t]+)?(?=genericParseJSON(?:[ \\t]+[a-z_][\\w']*)*[ \\t]*(?:=|::)))(?:[A-Z]\\w*\\.)*genericParseJSON\\b(?!')\\s*(?:[\\w($]|\\.[ \\t])",
+      "in": "^src/Data/Aeson/Problem\\.hs$"
+    }
+  ]
+}

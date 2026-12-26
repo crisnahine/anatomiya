@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 
 import { PROSE_NAMES, READS, RULES, avoidedWords, checkDocs, claims, context, documents, documentsFrom, citesRows, counted, doneFilesGone, pathsThatMoved, proseNamed, readGlossary, recordProblems, rowsCitedInCode, rowsCitedMissing, sitesOwed, tableSplits } from "../scripts/check-docs.mjs";
 import { DECISIONS_DIR, indexRows, readRowFile } from "../scripts/decisions.mjs";
-import { hostedBy } from "../plugins/anatomiya/lib/langs.mjs";
+import { hostedBy, LANGUAGES } from "../plugins/anatomiya/lib/langs.mjs";
 import { PARSE_OUTCOMES } from "../plugins/anatomiya/lib/parse.mjs";
 import { REL } from "../scripts/plugins.mjs";
 import { removeTree } from "./platform.mjs";
@@ -135,7 +135,7 @@ function copyWithNoRepository(t) {
 
   const filter = REPOSITORY_FILES ? isRepositoryFile : undefined;
   // `test` whole: a status cell names a test by its bare file name, and the gate holds it to the tree.
-  for (const part of ["plugins", "docs", "scripts", "test", ".claude-plugin"]) {
+  for (const part of ["plugins", "docs", "scripts", "test", "site", ".claude-plugin"]) {
     cpSync(join(ROOT, part), join(dir, part), { recursive: true, filter });
   }
   for (const f of readdirSync(ROOT).filter((f) => f.endsWith(".md"))) cpSync(join(ROOT, f), join(dir, f));
@@ -352,10 +352,10 @@ test("the count of runtime dependencies is read against the plugin's manifest, i
 
 test("the count of parser engines is read against the registry", (t) => {
   for (const rel of ["docs/how-it-works.md", "CONTEXT.md"]) {
-    const { status, output } = miscount(t, rel, /three parser engines/, "four parser engines");
+    const { status, output } = miscount(t, rel, /four parser engines/, "five parser engines");
 
-    assert.equal(status, 1, `${rel} states four parser engines and passed`);
-    assert.ok(output.includes(`${rel}: says "four parser engines", the registry declares 3`), output);
+    assert.equal(status, 1, `${rel} states five parser engines and passed`);
+    assert.ok(output.includes(`${rel}: says "five parser engines", the registry declares 4`), output);
   }
 });
 
@@ -376,10 +376,10 @@ test("the count of grammars is read against the languages the registry routes to
 });
 
 test("the count of declarations the build contract states is read against the registry", (t) => {
-  const { status, output } = miscount(t, `${DECISIONS_DIR}/B21.md`, "The registry holds twelve declarations", "The registry holds thirteen declarations");
+  const { status, output } = miscount(t, `${DECISIONS_DIR}/B21.md`, `The registry holds ${LANGUAGES.length} declarations`, `The registry holds ${LANGUAGES.length + 1} declarations`);
 
   assert.equal(status, 1);
-  assert.ok(output.includes(`${DECISIONS_DIR}/B21.md: says "The registry holds thirteen declarations", the registry holds 12`), output);
+  assert.ok(output.includes(`${DECISIONS_DIR}/B21.md: says "The registry holds ${LANGUAGES.length + 1} declarations", the registry holds ${LANGUAGES.length}`), output);
 });
 
 test("the readiness table has a row for every line doctor prints, and for nothing else", (t) => {
@@ -458,10 +458,10 @@ test("the count of type-checked rows is read as a number even spelled as a word"
 });
 
 test("a per-language count spelled as a word is read against the registry", (t) => {
-  const { status, output } = miscount(t, "docs/usage.md", "5 for PHP", "four for PHP");
+  const { status, output } = miscount(t, "docs/usage.md", "6 for PHP", "four for PHP");
 
   assert.equal(status, 1);
-  assert.ok(output.includes(`docs/usage.md: says "four for PHP", the registry holds 5 asked of PHP`), output);
+  assert.ok(output.includes(`docs/usage.md: says "four for PHP", the registry holds 6 asked of PHP`), output);
 });
 
 test("every registry count is read in words as well as digits", (t) => {
@@ -530,33 +530,33 @@ test("the grammars counted as grammar files are read against the registry", (t) 
 });
 
 test("the engines counted without the word parser are read against the registry", (t) => {
-  const { status, output } = miscount(t, "docs/how-it-works.md", "drives the three parser engines", "drives the four engines");
+  const { status, output } = miscount(t, "docs/how-it-works.md", "drives the four parser engines", "drives the five engines");
 
   assert.equal(status, 1);
-  assert.ok(output.includes(`docs/how-it-works.md: says "the four engines", the registry declares 3`), output);
+  assert.ok(output.includes(`docs/how-it-works.md: says "the five engines", the registry declares 4`), output);
 });
 
 test("a bare count of engines is read in the README, the walkthrough and the release note", (t) => {
   const dir = repoCopy(t);
-  edit(join(dir, "README.md"), (text) => text.replace("three runtime dependencies", "three runtime dependencies across four engines"));
-  edit(join(dir, "docs", "how-it-works.md"), (text) => text.replace("drives the three parser engines", "drives 5 engines"));
+  edit(join(dir, "README.md"), (text) => text.replace("three runtime dependencies", "three runtime dependencies across three engines"));
+  edit(join(dir, "docs", "how-it-works.md"), (text) => text.replace("drives the four parser engines", "drives 5 engines"));
   edit(join(dir, "CHANGELOG.md"), (text) => text.replace("## [Unreleased]\n", "## [Unreleased]\n\nRead by six engines.\n"));
 
   const { status, output } = check(dir);
 
   assert.equal(status, 1);
-  for (const said of ['README.md: says "four engines"', 'docs/how-it-works.md: says "5 engines"', 'CHANGELOG.md: says "six engines"']) {
-    assert.ok(output.includes(`${said}, the registry declares 3`), `${said}: ${output}`);
+  for (const said of ['README.md: says "three engines"', 'docs/how-it-works.md: says "5 engines"', 'CHANGELOG.md: says "six engines"']) {
+    assert.ok(output.includes(`${said}, the registry declares 4`), `${said}: ${output}`);
   }
 });
 
 test("the build contract's engines are a pair a row compares, not a count", (t) => {
   // A row says "spans two engines" of any two, so the gate reads no bare count there and keeps "parser engines".
-  const { status, output } = miscount(t, `${DECISIONS_DIR}/B49.md`, "No row spans two engines", "No row spans four engines, of the five parser engines");
+  const { status, output } = miscount(t, `${DECISIONS_DIR}/B49.md`, "No row spans two engines", "No row spans three engines, of the five parser engines");
 
   assert.equal(status, 1, "the row file went unread");
-  assert.ok(output.includes(`${DECISIONS_DIR}/B49.md: says "five parser engines", the registry declares 3`), output);
-  assert.ok(!output.includes('says "four engines"'), output);
+  assert.ok(output.includes(`${DECISIONS_DIR}/B49.md: says "five parser engines", the registry declares 4`), output);
+  assert.ok(!output.includes('says "three engines"'), output);
 });
 
 test("a hyphenated count word is read whole, so its last word is never the count", (t) => {
@@ -581,30 +581,46 @@ test("a count word stands for its number, to ninety-nine", () => {
 test("no, none and zero are counts of nothing", (t) => {
   const dir = repoCopy(t);
   edit(join(dir, "README.md"), (text) => text.replace("three runtime dependencies", "no runtime dependencies"));
-  edit(join(dir, "docs", "usage.md"), (text) => text.replace("5 for PHP", "none for PHP"));
-  edit(join(dir, "CONTEXT.md"), (text) => text.replace("three parser engines", "zero parser engines"));
+  edit(join(dir, "docs", "usage.md"), (text) => text.replace("6 for PHP", "none for PHP"));
+  edit(join(dir, "CONTEXT.md"), (text) => text.replace("four parser engines", "zero parser engines"));
 
   const { status, output } = check(dir);
 
   assert.equal(status, 1);
   for (const said of [
     `README.md: says "no runtime dependencies", the plugin's manifest declares 3`,
-    `docs/usage.md: says "none for PHP", the registry holds 5 asked of PHP`,
-    `CONTEXT.md: says "zero parser engines", the registry declares 3`,
+    `docs/usage.md: says "none for PHP", the registry holds 6 asked of PHP`,
+    `CONTEXT.md: says "zero parser engines", the registry declares 4`,
   ]) {
     assert.ok(output.includes(said), `${said}: ${output}`);
   }
 });
 
 test("a count word written with a capital is the same count", (t) => {
-  const { status, output } = miscount(t, "docs/usage.md", "5 for PHP", "Four for PHP");
+  const { status, output } = miscount(t, "docs/usage.md", "6 for PHP", "Four for PHP");
 
   assert.equal(status, 1);
-  assert.ok(output.includes(`docs/usage.md: says "Four for PHP", the registry holds 5 asked of PHP`), output);
+  assert.ok(output.includes(`docs/usage.md: says "Four for PHP", the registry holds 6 asked of PHP`), output);
 
-  const right = miscount(t, "docs/usage.md", "5 for PHP", "Five for PHP");
+  const right = miscount(t, "docs/usage.md", "6 for PHP", "Six for PHP");
   assert.doesNotMatch(right.output, /PHP/, "the same count, read as one");
   assert.equal(right.status, 0, right.output);
+});
+
+test("the languages read as text are counted off the registry, in every wording that states how many", (t) => {
+  const read = hostedBy("lexical").length;
+  for (const [rel, right, wrong] of [
+    ["README.md", `${read} more languages`, `${read - 1} more languages`],
+    ["docs/usage.md", `${read} other languages`, `${read - 1} other languages`],
+    ["docs/usage.md", `${read} languages read as text`, `${read - 1} languages read as text`],
+    [`${REL.anatomiya}/bin/anatomiya.mjs`, `${read} more as text`, `${read - 1} more as text`],
+    ["docs/assets/pipeline-dark.svg", `${read} more as text`, `${read - 1} more as text`],
+    ["site/index.html", `${read} more languages`, `${read - 1} more languages`],
+  ]) {
+    const { status, output } = miscount(t, rel, right, wrong);
+    assert.equal(status, 1, `${rel} states ${wrong} and passed`);
+    assert.ok(output.includes(`${rel}: says "${wrong}", the registry reads ${read} languages as text`), output);
+  }
 });
 
 test("the grammars counted as grammar packages are read against the registry", (t) => {
@@ -1553,6 +1569,12 @@ test("an entry defined twice names both lines, so the author can delete one", ()
   assert.deepEqual(problems, ["Area is defined twice, on line 1 and line 5"]);
 });
 
+test("an entry with its definition on the line of its name is named, and a bold word opening a later line is not", () => {
+  const { problems } = readGlossary(`${entry("Area", "First.", "module")}\n**Family**: a group of languages.\n_Avoid_: kind\n`);
+  assert.deepEqual(problems, ["Family has its definition on the line of its name, on line 5"]);
+  assert.deepEqual(readGlossary(entry("Producer", "The word has a second meaning in a\n**co-change claim**: the class of file.", "cause")).problems, []);
+});
+
 test("bold words inside a definition are not entries", () => {
   // `Unexamined` names its four outcomes in bold mid-sentence. Reading those as
   // entries would report four definitions with no _Avoid_ line each.
@@ -1677,6 +1699,16 @@ test("a dimension count a document states is read against the registry, over str
   assert.match(problems[0], /^README\.md: says "3 dimensions", the registry holds \d+$/);
 });
 
+test("section 4's table holds one line for each row read off a tree, with its precision, over strings", () => {
+  const rel = "docs/how-it-works.md";
+  const table = readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
+  const over = (from, to) => ruleOver("rowTable", { [rel]: table.replace(from, to) });
+  assert.deepEqual(over("", ""), []);
+  assert.deepEqual(over(/^\| `swallowed_error` .*\r?\n/m, ""), [`${rel}: section 4's table says nothing of swallowed_error, which is precise`]);
+  assert.deepEqual(over("| `swallowed_error` | precise", "| `swallowed_error` | partial"), [`${rel}: section 4's table says partial of swallowed_error, which is precise`]);
+  assert.deepEqual(over("| `swallowed_error` |", "| `gone_row` | partial |\n| `swallowed_error` |"), [`${rel}: section 4's table lists gone_row, which no row has`]);
+});
+
 test("the runtime dependency set is held to the plugin's manifest, over strings", () => {
   const files = {
     [`${REL.anatomiya}/package.json`]: JSON.stringify({ dependencies: { "oxc-parser": "1.0.0" } }),
@@ -1717,7 +1749,7 @@ test("one reading serves every rule: a document asked for twice is read once", (
 
 test("every rule is in the table once, and the table is what the gate runs", () => {
   assert.deepEqual(Object.keys(RULES), [
-    "dimensionCounts", "buildContract", "gateTable", "caveatCodes", "severityReasons", "workingTree", "commandSurface",
+    "dimensionCounts", "rowTable", "buildContract", "gateTable", "caveatCodes", "severityReasons", "workingTree", "commandSurface",
     "glossaryShape", "intakeTable", "runtimeDependencies", "enginesAndGrammars", "measurementPaths", "trackedDocuments", "versions",
   ]);
   for (const [name, rule] of Object.entries(RULES)) assert.equal(typeof rule, "function", name);

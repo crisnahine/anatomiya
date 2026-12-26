@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { namesakeCompanions, namesakeIndex } from "../plugins/anatomiya/lib/companions.mjs";
 import { dirOf } from "../plugins/anatomiya/lib/paths.mjs";
+import { doublingRatio, LINEAR } from "./growth.mjs";
 
 const file = (rel) => ({ rel });
 // A test file that names what it covers. The specifiers are what the parser
@@ -204,6 +205,21 @@ test("a component and the test file beside it are one engine, whatever the exten
   assert.equal(namesakeCompanions(src, [file("spec/components/Button.spec.rb")], "packages/ui/src/components").with, 0);
 });
 
+test("a spec numbered to run in order covers the module named after its number, in a language read as text alone", () => {
+  const answered = (source, spec, root) => {
+    const src = [file(source)];
+    const tst = [file(spec)];
+    return namesakeCompanions(src, tst, root, namesakeIndex(tst, src)).with;
+  };
+  assert.equal(answered("kong/api/api_helpers.lua", "spec/01-unit/07-api_helpers_spec.lua", "kong"), 1);
+  assert.equal(answered("kong/api/helpers.lua", "spec/01-unit/07-api_helpers_spec.lua", "kong"), 0, "the whole name after the number");
+  assert.equal(answered("app/models/user.rb", "spec/models/07-user_spec.rb", "app"), 0);
+  assert.equal(answered("scripts/10-setup.sh", "tests/10-setup.bats", "scripts"), 1, "a source with the number itself");
+  const src = [file("scripts/10-setup.sh"), file("scripts/setup.sh")];
+  const tst = [file("tests/10-setup.bats")];
+  assert.deepEqual(src.map((f) => namesakeCompanions([f], tst, "scripts", namesakeIndex(tst, src)).with), [1, 0], "and not the one without it");
+});
+
 test("a TypeScript test mirrors a Vue component of the same stem", () => {
   // The family and not the language: a component's test is a plain `.ts` file
   // in every Vue and Svelte repository, and the two are different languages.
@@ -303,7 +319,7 @@ test("namesakeIndex builds the stem map namesakeCompanions is handed", () => {
   const index = namesakeIndex([file("spec/models/foo_spec.rb")]);
 
   assert.deepEqual(index.get("foo"), [
-    { rel: "spec/models/foo_spec.rb", dir: "spec/models", bare: "models", covers: new Set(), owner: null, componentOwner: null, paired: null },
+    { rel: "spec/models/foo_spec.rb", stem: "foo", dir: "spec/models", bare: "models", covers: new Set(), owner: null, componentOwner: null, paired: null },
   ]);
 });
 
@@ -1058,6 +1074,40 @@ test("a test in a paired project covers the one source of its stem there, at any
   // Slim keeps its classes in `Slim`, which is no half of a pair.
   assert.equal(count([file("Slim/Routing/Route.php")], [file("tests/Deep/RouteTest.php")], "Slim"), 0);
 
+  // A Swift target's tests are flat beside its folders, and so is a Solidity test tree.
+  assert.equal(count([file("Sources/Kingfisher/Cache/ImageCache.swift")], [file("Tests/KingfisherTests/ImageCacheTests.swift")], "Sources/Kingfisher"), 1);
+  assert.equal(count([file("Sources/Cache/ImageCache.swift")], [file("Tests/KingfisherTests/ImageCacheTests.swift")], "Sources"), 1);
+  assert.equal(count([file("src/tokens/ERC20.sol")], [file("src/test/ERC20.t.sol")], "src/tokens"), 1);
+  const strings = [file("src/utils/LibString.sol"), file("src/utils/g/LibString.sol")];
+  assert.equal(count(strings, [file("test/LibString.t.sol")], "src/utils"), 0);
+  assert.equal(count(strings, [imports("test/LibString.t.sol", ["../src/utils/LibString.sol"])], "src/utils"), 1);
+
+  // Every other language read lexically has such a tree, whatever it is called.
+  for (const [source, spec, root] of [
+    ["src/Shop/Core/Cart.fs", "tests/Shop.Tests/CartTests.fs", "src/Shop"],
+    ["src/Shop/Core/Cart.vb", "tests/Shop.Tests/CartTests.vb", "src/Shop"],
+    ["App/Models/Cart.m", "AppTests/CartTests.m", "App/Models"],
+    ["Source/Core/Cart.swift", "Tests/CartTests.swift", "Source"],
+    ["src/app/fun.lua", "spec/unit/fun_spec.lua", "src/app"],
+    // A test in Lua answers what compiles to Lua.
+    ["src/app/fetch.tl", "spec/unit/fetch_spec.lua", "src/app"],
+    ["src/base/vhdl/fifo.vhd", "test/base/fifo/fifo_tb.vhd", "src/base/vhdl"],
+    ["base/net/cart.cc", "base/testing/cart_test.cc", "base/net"],
+  ]) {
+    assert.equal(count([file(source)], [file(spec)], root), 1, `${spec} covers ${source}`);
+    const twin = source.replace(/([^/]+)$/, "Twin/$1");
+    assert.equal(count([file(source), file(twin)], [file(spec)], root), 0, `${spec} cannot say which`);
+  }
+
+  // A name in lower case says nothing of case, so it is about whichever source its own path repeats, or about none.
+  const mojo = ["Routes", "Command/routes", "Command/cgi", "Server/CGI", "Types"].map((s) => file(`lib/Mojolicious/${s}.pm`));
+  const answered = (spec) => mojo.filter((f) => namesakeCompanions([f], [file(spec)], "lib/Mojolicious", namesakeIndex([file(spec)], mojo)).with).map((f) => f.rel.slice("lib/Mojolicious/".length));
+  assert.deepEqual(answered("t/mojolicious/routes.t"), ["Routes.pm"]);
+  assert.deepEqual(answered("t/mojolicious/command/routes.t"), ["Command/routes.pm"]);
+  assert.deepEqual(answered("t/mojolicious/cgi.t"), []);
+  assert.deepEqual(answered("t/types.t"), ["Types.pm"]);
+  assert.deepEqual(answered("t/TYPES.t"), []);
+
   // The place is the one the mirrored tests name, where the test of a paired test project sits inside it.
   const sources = [file("src/Serilog/Core/Pipeline.cs"), file("src/Serilog/Events/LogEvent.cs"), sink];
   const specs = [file("test/Serilog.Tests/Core/PipelineTests.cs"), file("test/Serilog.Tests/Events/LogEventTests.cs"), ...sinkTests];
@@ -1091,6 +1141,24 @@ test("a test covers a component and the module of its name beside it, and each i
   assert.equal(namesakeCompanions(docs, tests, "docs/examples", byStem).with, 0);
 });
 
+test("a test covers a file and the interface that declares it, whichever of C's languages each is read as", () => {
+  const count = (src, spec, root) => namesakeCompanions(src, [file(spec)], root, namesakeIndex([file(spec)], src)).with;
+  for (const [sources, spec, root] of [
+    [["base/hash.h", "base/hash.cc"], "base/hash_test.cc", "base"],
+    [["include/lib/hash.h", "src/hash.cpp"], "tests/test_hash.cpp", ""],
+    [["App/Cart.h", "App/Cart.m"], "AppTests/CartTests.m", "App"],
+    [["src/rules/which.ml", "src/rules/which.mli"], "test/unit/which_tests.ml", "src/rules"],
+  ]) assert.equal(count(sources.map((rel) => file(rel)), spec, root), 2, spec);
+  // Two sources of one stem are still two, where neither only declares.
+  for (const other of ["src/b/hash.cc", "src/b/hash.c"]) assert.equal(count([file("src/a/hash.cc"), file(other)], "test/hash_test.cc", "src"), 0, other);
+  // Each is asked on its own, so the header beside the test does not lend it to a file elsewhere.
+  const beside = ["a/net/hash.h", "a/net/hash.cc", "b/net/hash.cc"].map((rel) => file(rel));
+  const spec = [file("a/net/hash_test.cc")];
+  assert.equal(namesakeCompanions(beside.slice(2), spec, "b", namesakeIndex(spec, beside)).with, 0);
+  // C's languages answer for each other, and no others do.
+  assert.equal(count([file("src/hash.zig")], "src/hash_test.cc", "src"), 0);
+});
+
 test("a component under the test's own directory owns it where nothing is imported by name", () => {
   // shadcn-svelte: `message-scroller.test.ts` imports its fixtures and sits one
   // directory above the component, and two docs copies share its last segment.
@@ -1122,6 +1190,34 @@ test("a Python package's own file answers as the module its directory is", () =>
   assert.equal(count([file("src/app/json/__init__.js")], [file("tests/json.test.js")], "src/app"), 0);
 });
 
+test("a JavaScript index answers as itself and as the directory it is loaded by", () => {
+  const count = (src, specs, root) => namesakeCompanions(src, specs, root, namesakeIndex(specs, src));
+  // express: `test/acceptance/auth.js` requires `../../examples/auth`, which is `examples/auth/index.js`.
+  const examples = [file("examples/auth/index.js"), file("examples/mvc/index.js"), file("examples/mvc/db.js")];
+  const acceptance = [file("test/acceptance/auth.js"), file("test/acceptance/mvc.js")];
+  assert.deepEqual(count(examples, acceptance, "examples"), { with: 2, of: 3, root: "test/acceptance" });
+  // Where the path cannot answer, a test that imports the directory has named it.
+  const deep = [file("packages/core/src/devtools/index.ts"), file("packages/core/src/plugins/index.ts")];
+  const byImport = [imports("packages/core/spec/unit/devtools.test.ts", ["../../src/devtools"]), file("packages/core/spec/unit/plugins.test.ts")];
+  assert.equal(count(deep, byImport, "packages/core/src").with, 1);
+  // Its own name still counts, and one file is counted once however many of its names are tested.
+  const both = [file("src/menu/index.ts")];
+  assert.equal(count(both, [file("src/menu/index.test.ts")], "src").with, 1);
+  assert.equal(count(both, [file("src/menu/index.test.ts"), file("src/menu.test.ts")], "src").with, 1);
+  // A file beside it that only shares the directory's name is not what the directory loads.
+  assert.equal(count([file("src/menu/list.ts")], [file("src/menu.test.ts")], "src").with, 0);
+});
+
+test("a Python test directory is named for the directory it covers, and each directory counts its own", () => {
+  const sources = ["request_files", "body", "security"].flatMap((d) => ["tutorial001", "tutorial002"].map((s) => file(`docs_src/${d}/${s}.py`)));
+  const tests = ["request_files", "body"].flatMap((d) => ["tutorial001", "tutorial002"].map((s) => file(`tests/test_tutorial/test_${d}/test_${s}.py`)));
+  const byStem = namesakeIndex(tests, sources);
+  assert.deepEqual(namesakeCompanions(sources, tests, "docs_src", byStem), { with: 4, of: 6, root: "tests" });
+  const inside = (dir) => namesakeCompanions(sources.filter((f) => f.rel.startsWith(`${dir}/`)), tests, dir, byStem);
+  assert.deepEqual(inside("docs_src/request_files"), { with: 2, of: 2, root: "tests/test_tutorial/test_request_files" });
+  assert.equal(inside("docs_src/security").with, 0);
+});
+
 test("a test its build pairs with one source answers no other source of that name", () => {
   const count = (src, specs, root) => namesakeCompanions(src, specs, root, namesakeIndex(specs, [...a, ...b])).with;
   // Two Maven modules keep one package and each a `Foo`: the test in the first was written for the first.
@@ -1130,6 +1226,32 @@ test("a test its build pairs with one source answers no other source of that nam
   const tests = [file("mod-a/src/test/java/com/x/FooTest.java")];
   assert.equal(count(a, tests, "mod-a/src/main/java/com/x"), 1);
   assert.equal(count(b, tests, "mod-b/src/main/java/com/x"), 0);
+  // Read as text, one whose own project holds no source of its name was written for none of several elsewhere.
+  const sample = (s) => file(`samples/${s}/src/main/scala/controllers/Home.scala`);
+  const samples = ["one", "two"].map(sample);
+  const spec = (s) => file(`samples/${s}/src/test/scala/controllers/HomeSpec.scala`);
+  const home = (specs) => namesakeCompanions(samples, specs, "samples", namesakeIndex(specs, samples)).with;
+  assert.equal(home([spec("three")]), 0);
+  assert.equal(home([spec("one"), spec("three")]), 1);
   // With no source list the build pairs nothing, and the mirror answers as it always did.
   assert.equal(namesakeCompanions(b, tests, "mod-b/src/main/java/com/x").with, 1);
 });
+
+// Each is a repository of many packages, where a test asked about every source, or a source list walked for every test
+// directory, took seconds: two thousand packages with an `index` and its test took 4.7.
+for (const [shape, size, source, spec] of [
+  ["one name in every package", 250, (i) => `packages/p${i}/lib/index.rb`, (i) => `packages/p${i}/spec/index_spec.rb`],
+  ["one name in every package, read as text", 250, (i) => `packages/p${i}/lib/index.lua`, (i) => `packages/p${i}/spec/index_spec.lua`],
+  ["a spelling each directory teaches", 8000, (i) => `packages/p${i >> 2}/lib/m${i}.rb`, (i) => `packages/p${i >> 2}/spec/m${i}_model_spec.rb`],
+  ["a test target for each package", 4000, (i) => `Sources/M${i}/F${i}.swift`, (i) => `Tests/M${i}Tests/F${i}Tests.swift`],
+  ["a PHP test named for its directory", 1000, (i) => `src/M${i}/M${i}Store.php`, (i) => `tests/M${i}/M${i}StoreTest.php`],
+]) {
+  test(`matching tests grows with the repository and not with its square: ${shape}`, () => {
+    const ratio = doublingRatio((n) => {
+      const packages = Array.from({ length: n }, (_, i) => i);
+      const [sources, tests] = [source, spec].map((at) => packages.map((i) => file(at(i))));
+      return () => namesakeIndex(tests, sources);
+    }, size);
+    assert.ok(ratio < LINEAR, `twice the packages took ${ratio.toFixed(2)} times as long`);
+  });
+}

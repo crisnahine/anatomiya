@@ -2,10 +2,13 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
-import { readHead, realpathOrNull } from "./contained.mjs";
+import { readHead, readTail, realpathOrNull } from "./contained.mjs";
 
 /** How much of a pointer file is read: the longest path a filesystem opens. */
 const POINTER_MOST = 4096;
+
+/** How much of the reflog is read for its last line: an entry is one line, its message a command and a commit's subject. */
+const REFLOG_LAST = 64 * 1024;
 
 /** The path a `.git` file points at, as spelled. Git reads the first line and nothing after it. */
 const pointed = (head) => /^gitdir: (.+)/.exec(head.split("\n")[0])?.[1]?.trim() || null;
@@ -24,6 +27,19 @@ export function commonDirOf(gitdir) {
   const entry = readHead(join(gitdir, "commondir"), POINTER_MOST);
   const named = entry.kind === "file" ? entry.head.split("\n")[0].trim() : "";
   return named ? resolve(gitdir, named) : gitdir;
+}
+
+/**
+ * The commit checked out here, by the last line of this checkout's own reflog, or null where it has none to read: a
+ * repository created without one, the reftable backend, or a log whose every entry `gc` let expire.
+ *
+ * Read off the file rather than asked of git, for the reason `mainCheckoutOf` is. Every move of HEAD appends to this
+ * one file, where the branch HEAD names may be a loose ref, a line of `packed-refs` or neither.
+ */
+export function checkedOutAt(root) {
+  const gitdir = gitDirOf(root);
+  const log = gitdir === null ? null : readTail(join(gitdir, "logs", "HEAD"), REFLOG_LAST);
+  return /^[0-9a-f]{40,64} ([0-9a-f]{40,64}) /.exec(log?.trimEnd().split("\n").pop() ?? "")?.[1] ?? null;
 }
 
 /**

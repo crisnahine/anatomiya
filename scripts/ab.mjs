@@ -13,8 +13,9 @@
  * attached and should not have, measured nothing at all.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseArgs, USAGE } from "./ab/args.mjs";
@@ -129,21 +130,49 @@ export function probeFileIn(repo, area) {
 }
 
 /**
- * Ask each arm what map it was given for `file`, and refuse the run where arm A
- * did not name `area` or arm B named anything. `perArm` holds what only one arm
- * runs with, such as no plugin at all.
+ * What Claude Code loaded in a session, by its own `InstructionsLoaded` event: the first heading of each area file, or
+ * `line` where a file holds it. Null where it reported no instruction file at all: nothing loaded, or a build that
+ * fires no such event. Each event is a file of its own in `events`: the hooks of two run at once, and appended to one
+ * file the second begins inside the first one's line.
  */
-export async function verifyInjection(arms, file, area, engine, log = console.log, perArm = {}) {
+function given(events, line) {
+  const files = readdirSync(events).map((name) => JSON.parse(readFileSync(join(events, name), "utf8")).file_path).sort();
+  if (files.length === 0) return null;
+  if (line !== null) return files.some((file) => readFileSync(file, "utf8").includes(line)) ? [line] : [];
+  const areas = [...new Set(files)].filter((file) => basename(file).startsWith("anatomiya-area-"));
+  return areas.map((file) => /^# (.*)$/m.exec(readFileSync(file, "utf8"))?.[1] ?? basename(file));
+}
+
+/**
+ * Read `file` in each arm, and refuse the run where arm A was not given `area`'s map or arm B was given any. `perArm`
+ * holds what only one arm runs with, such as no plugin at all, and `line` what arm A is given in place of a map.
+ *
+ * The build is believed ahead of the model: over eight sessions that each loaded the map of a directory above the
+ * file, Haiku said NONE in three.
+ */
+export async function verifyInjection(arms, file, area, engine, log = console.log, perArm = {}, line = null) {
   const probe = probeFor(file);
   const said = {};
-  for (const name of ["a", "b"]) {
-    const r = await runTrial(arms[name], probe, { ...engine, ...perArm[name], tools: ["Read"] });
-    if (!r.ok) throw new Error(`the probe could not run in arm ${name}: ${r.reason}`);
-    said[name] = r.stdout.trim().split("\n").at(-1) ?? "";
+  const loaded = {};
+  const logs = mkdtempSync(join(tmpdir(), "anatomiya-probe-"));
+  try {
+    for (const name of ["a", "b"]) {
+      const events = join(logs, name);
+      mkdirSync(events);
+      const settings = { hooks: { InstructionsLoaded: [{ hooks: [{ type: "command", command: `cat > "$(mktemp '${events}/XXXXXX')"` }] }] } };
+      const r = await runTrial(arms[name], probe, { ...engine, ...perArm[name], tools: ["Read"], settings });
+      if (!r.ok) throw new Error(`the probe could not run in arm ${name}: ${r.reason}`);
+      said[name] = r.stdout.trim().split("\n").at(-1) ?? "";
+      loaded[name] = given(events, line);
+    }
+  } finally {
+    rmSync(logs, { recursive: true, force: true });
   }
-  if (!said.a.includes(area)) throw new Error(`arm A did not receive the map: it answered "${said.a}"`);
-  if (!/NONE/i.test(said.b)) throw new Error(`arm B received a map it should not have: it answered "${said.b}"`);
-  log(`injection verified: A said "${said.a}", B said "${said.b}"`);
+  const what = line === null ? "map" : "line";
+  if (loaded.a !== null || line !== null) for (const name of ["a", "b"]) said[name] = loaded[name]?.join("; ") || "NONE";
+  if (!said.a.includes(line ?? area)) throw new Error(`arm A did not receive the ${what}: it was given "${said.a}"`);
+  if (!/NONE/i.test(said.b)) throw new Error(`arm B received a ${what} it should not have: it was given "${said.b}"`);
+  log(`injection verified: A was given "${said.a}", B "${said.b}"`);
   return said;
 }
 

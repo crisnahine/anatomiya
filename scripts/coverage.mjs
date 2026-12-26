@@ -77,7 +77,7 @@ export const FLOORS = [
     except: [`${REL.anatomiya}/lib/dimensions-semantic.mjs`],
     // Worker shells, run only in the children the pool forks, which the test
     // process's coverage never reaches; the bodies they call are measured here.
-    childOnly: ["parse-worker.mjs", "tree-sitter-worker.mjs", "semantic-worker.mjs"].map((name) => `${REL.anatomiya}/lib/${name}`),
+    childOnly: ["parse-worker.mjs", "tree-sitter-worker.mjs", "lexical-worker.mjs", "semantic-worker.mjs"].map((name) => `${REL.anatomiya}/lib/${name}`),
   },
 ];
 

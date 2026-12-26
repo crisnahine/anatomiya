@@ -205,9 +205,18 @@ test("a Ruby file parsed under a label is read at its own path too", needsRuby, 
   ]);
 });
 
+test("a file the text reader cannot finish inside the clock is charged once too", async () => {
+  // Many files and not one: a file parsed alone is never tried again, so it could not show a second try.
+  const source = Array.from({ length: 14_000 }, (_, i) => `/// Reads ${i}.\nfunc read${i}(a: Int) -> Int { return a }\n`).join("");
+  const jobs = Array.from({ length: 16 }, (_, i) => ({ rel: `S${i}.swift`, source, lang: "swift" }));
+  const out = await parseAll(jobs, { guards: { swift: { timeoutMs: 5 } } });
+  assert.deepEqual(jobs.map(({ rel }) => out.records.get(rel)).map((r) => [r.kind, r.error, r.attempts]), jobs.map(() => ["crashed", "parser timed out", 1]));
+});
+
 test("a file the Kotlin grammar cannot finish inside the clock is charged once, and the files beside it are read", async () => {
   // The grammar is quadratic in a file's `<` comparisons: 4,000 of them is 190 KB
-  // and seconds of parsing, on any machine, where the same file written with `>` takes 50ms.
+  // and many seconds of parsing, on any machine, where the same file written with `>` takes 50ms. The
+  // clock leaves room for a child that loads the grammar on a busy one: at 400ms the quick file missed it.
   const slow = Array.from({ length: 4000 }, (_, i) => `fun f${i}(a: Int): Boolean {\n    return a < 0\n}\n`).join("\n");
   const started = Date.now();
 
@@ -218,7 +227,7 @@ test("a file the Kotlin grammar cannot finish inside the clock is charged once, 
       { rel: "a.py", source: "x = 1\n", lang: "python" },
       { rel: "a.go", source: "package a\n", lang: "go" },
     ],
-    { guards: { kotlin: { timeoutMs: 400 } } },
+    { guards: { kotlin: { timeoutMs: 2_000 } } },
   );
 
   const killed = out.records.get("Slow.kt");
@@ -227,7 +236,7 @@ test("a file the Kotlin grammar cannot finish inside the clock is charged once, 
   assert.equal(killed.attempts, 1, "a second parse alone would take as long as the first");
   for (const rel of ["Quick.kt", "a.py", "a.go"]) assert.equal(out.records.get(rel).kind, "ok", `${rel}: ${out.records.get(rel).error}`);
   assert.deepEqual(out.tallies, { ok: 3, rejected: 0, unreadable: 0, oversize: 0, crashed: 1 });
-  assert.ok(Date.now() - started < 5_000, "the clock ended the parse, and nothing waited for it to finish");
+  assert.ok(Date.now() - started < 12_000, "the clock ended the parse, and nothing waited for it to finish");
 });
 
 /** `parseAll` run out of another install of the plugin, since which modules resolve there is the thing under test. */

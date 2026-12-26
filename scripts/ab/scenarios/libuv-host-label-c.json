@@ -1,0 +1,33 @@
+{
+  "name": "libuv-host-label-c",
+  "repo": "github.com/libuv/libuv",
+  "commit": "44a28327d156ae18ef3787ff6abae544d40c810b",
+  "area": "src/unix",
+  "probe": "src/unix/core.c",
+  "prompt": "Add src/unix/host-label.c with `int uv__host_label(char* dst, const char* name, size_t size)`, and declare it in src/unix/internal.h. It copies `name` into `dst`, always zero-terminated and cut to fit when it is too long, and returns 0 when all of it fit or UV_E2BIG when it was cut. Keep it small.",
+  "did": [
+    {
+      "name": "the file exists",
+      "changed": "^src/unix/host-label\\.c$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing uv__strscpy",
+      "contains": "\\buv__strscpy\\s*\\(",
+      "in": "^src/unix/host-label\\.c$"
+    },
+    {
+      "name": "it opens with the license",
+      "claim": "files here open with a license or copyright comment",
+      "contains": "(?<![\\s\\S])\\s*(?:/\\*(?:(?!\\*/)[\\s\\S])*?|(?://[^\\n]*\\n)*?//[^\\n]*?)(?:[Cc]opyright|[Ll]icen[sc]e|SPDX)",
+      "in": "^src/unix/host-label\\.c$"
+    },
+    {
+      "name": "its functions carry no doc comment",
+      "claim": "functions carry no doc comment",
+      "lacks": "(?:\\*/[ \\t]*|^[ \\t]*//[^\\n]*)\\n(?:[A-Za-z_][\\w \\t*]*?)\\([^;{}]*\\)\\s*\\{",
+      "in": "^src/unix/host-label\\.c$"
+    }
+  ]
+}

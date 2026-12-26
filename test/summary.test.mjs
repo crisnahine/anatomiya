@@ -64,7 +64,8 @@ test("the usage guide's sample run is the lines a scan prints for that run", () 
 
   const areas = Array.from({ length: 38 }, (_, i) => ({
     imports: i < 14 ? ["x"] : [],
-    reused: i < 18 ? ["y"] : [],
+    reused: i < 21 ? ["y"] : [],
+    called: i < 19 ? ["z"] : [],
   }));
   const layout = {
     roots: Array.from({ length: 7 }, () => ({})),
@@ -75,18 +76,29 @@ test("the usage guide's sample run is the lines a scan prints for that run", () 
     ],
   };
   const run = summary({
-    files: 693,
+    files: 696,
     areas: 38,
     durationMs: 1225,
     root: "/Users/me/code/excalidraw",
-    claims: { stated: 90, matchingDefault: 48, total: 715 },
-    engines: { oxc: { version: "0.155.0" } },
+    claims: { stated: 90, matchingDefault: 48, total: 700 },
+    engines: { oxc: { version: "0.155.0" }, lexical: { version: "1" } },
     layoutLine: layoutSummary(layout, areas),
-    orphaned: 15,
+    orphaned: 17,
     wrote: 39,
   });
 
   assert.deepEqual(block, scanLines(run));
+});
+
+test("a map git shows as untracked is told what keeps it out of a commit, as one line and as a record", () => {
+  const untrackedMap = { lines: [".claude/rules/anatomiya-*.md", ".claude/anatomiya/"], exclude: ".git/info/exclude" };
+  assert.deepEqual(scanLines(summary({ untrackedMap })).slice(-2), [
+    "git shows this map as untracked: to keep it out of your commits, add `.claude/rules/anatomiya-*.md`, `.claude/anatomiya/` to .git/info/exclude, each on a line of its own; a map that is committed is no longer refreshed",
+    RUNNING_SESSION,
+  ]);
+  const hostile = { lines: ["ru\u001b[31mles/anatomiya-*.md"], exclude: "/a\nb/info/exclude" };
+  const printed = JSON.stringify(JSON.parse(scanJson(summary({ untrackedMap: hostile }))).untrackedMap);
+  assert.doesNotMatch(printed + scanLines(summary({ untrackedMap: hostile })).join(""), /\u001b|\\u001b|\\n|\n/, "a path is the repository's to name");
 });
 
 test("the counts on the summary read at one", () => {
@@ -158,7 +170,7 @@ test("an engine that answered no version is left off the line rather than printe
 });
 
 test("the layout line prints where there is one", () => {
-  const line = "layout: 2 roots, 0 folded, tests: none; roster lines: 0 areas with imports, 0 with reuse";
+  const line = "layout: 2 roots, 0 folded, tests: none; roster lines: 0 areas with imports, 0 with reuse, 0 with calls elsewhere";
 
   assert.equal(scanLines(summary({ layoutLine: line }))[2], line);
 });
@@ -239,7 +251,7 @@ test("the terminal says the history was a window, how big it was, and what it co
   assert.ok(
     lines.includes(
       "history truncated: shallow clone, 503 commits since 2026-01-22, so author counts are a floor" +
-        " and 105 claims print as counts on the author gate"
+        " and 105 claims print as counts on the author gate; `git fetch --unshallow` brings the rest, for the next scan"
     ),
     lines.join("\n")
   );
@@ -247,7 +259,7 @@ test("the terminal says the history was a window, how big it was, and what it co
   const bare = scanLines(summary({ historyTruncated: truncatedHistoryLine({ commits: null, oldest: null }, 0) }));
 
   assert.ok(
-    bare.includes("history truncated: shallow clone, so author counts are a floor"),
+    bare.includes("history truncated: shallow clone, so author counts are a floor; `git fetch --unshallow` brings the rest, for the next scan"),
     "a clone that could not say how much it holds, whose gate cost nothing, still says it is one"
   );
 });
@@ -262,7 +274,7 @@ test("the terminal builds its own truncation line from what the scan read", () =
 
   assert.equal(
     s.historyTruncated,
-    "history truncated: shallow clone, 1 commit since 2026-01-22, so author counts are a floor"
+    "history truncated: shallow clone, 1 commit since 2026-01-22, so author counts are a floor; `git fetch --unshallow` brings the rest, for the next scan"
   );
   assert.equal(scanSummary(result(), plan()).historyTruncated, null, "and a whole clone says nothing");
 });
@@ -291,7 +303,7 @@ test("the author-gate count is taken on the side the map prints", () => {
   );
 
   assert.equal(s.authorGated, 1);
-  assert.ok(s.historyTruncated.endsWith("and 1 claim prints as counts on the author gate"), s.historyTruncated);
+  assert.ok(s.historyTruncated.includes(" and 1 claim prints as counts on the author gate; "), s.historyTruncated);
 });
 
 test("a history that could not be read at all says that, and not that it was a window", () => {
@@ -501,7 +513,7 @@ test("a run blind to a language names the engine behind it and what to do", () =
 
   assert.deepEqual(lines.slice(-2), [
     "read no ruby file at all, so nothing was written and the previous map was left alone",
-    "prism reported no version: install Ruby 3.4 or newer, which ships prism 1.x, or run gem install prism on the Ruby you have, and put ruby on PATH",
+    "prism reported no version: install Ruby 3.4 or newer, which ships prism 1.x, or, on Ruby 2.7 to 3.3, run gem install prism, and put ruby on PATH",
   ]);
 });
 
@@ -550,7 +562,7 @@ test("the files of a language no engine or grammar was there for are counted on 
     "1 file: the plugin's kotlin grammar did not load: reinstall this plugin, which ships its grammar files in its own directory",
     // The JavaScript files crashed a parser that was there, and are counted on that line.
     "oxc 0.151.0 ran and answered for none of them",
-    "9 files: prism reported no version: install Ruby 3.4 or newer, which ships prism 1.x, or run gem install prism on the Ruby you have, and put ruby on PATH",
+    "9 files: prism reported no version: install Ruby 3.4 or newer, which ships prism 1.x, or, on Ruby 2.7 to 3.3, run gem install prism, and put ruby on PATH",
   ]);
 });
 
@@ -575,7 +587,7 @@ test("a run that read one language and not another says which, why, and writes t
   assert.ok(at !== -1, lines.join("\n"));
   assert.equal(
     lines[at + 1],
-    "prism reported no version: install Ruby 3.4 or newer, which ships prism 1.x, or run gem install prism on the Ruby you have, and put ruby on PATH"
+    "prism reported no version: install Ruby 3.4 or newer, which ships prism 1.x, or, on Ruby 2.7 to 3.3, run gem install prism, and put ruby on PATH"
   );
   assert.ok(lines.includes("wrote 5 files"), "the rest of the map was written");
   assert.ok(!lines.some((l) => l.includes("nothing was written")), lines.join("\n"));

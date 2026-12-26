@@ -379,7 +379,7 @@ export function noticeFor(rel, layout, { holdsTest, from = null } = {}) {
     `anatomiya: ${pathText(rel)}`,
     ...(finding ? [
       `  ${finding.reason}.`,
-      `  ${PRECEDENT_COUNTED} Put it where the siblings put theirs, or leave it out and say which rule you followed.`,
+      `  ${PRECEDENT_COUNTED} Put it where the siblings put theirs and say which rule you followed.`,
     ] : []),
     ...shipped.map(noticeLine),
     ...(shipped.length === 0 ? [] : [shipped.length > 1

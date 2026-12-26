@@ -171,12 +171,15 @@ export const CAPABILITY_DIMENSIONS = [
     counterClaim: null,
     precision: "partial",
     applicabilityPredicate: {
-      sites: "a file calling fetch or an axios binding, or calling through a binding imported from a relative module whose filename, up to its first dot, is nothing but client, http, api, request or fetcher; the file whose own stem is nothing but that vocabulary implements the routing rather than following it and is not a site",
+      sites: "a file calling fetch or an axios binding, or calling through a binding imported from a relative module whose filename, up to its first dot, is nothing but client, http, api, request or fetcher, outside a test file or a test tree; the file whose own stem is nothing but that vocabulary implements the routing rather than following it and is not a site",
       notCounted:
         "a file whose every word, up to its first dot, is from client, http, api, request, fetcher: it implements the routing",
       blind: "a shadowed fetch still counts, and a client behind another name is not seen",
     },
     langs: ["js", "jsx", "vue", "svelte"],
+    // A test's `helpers/api` is what the test builds its cases with, and is no client of the code's.
+    outsideTests: true,
+    outsideTestTrees: true,
     visitor(program, add, { rel } = {}) {
       // The module that implements the routing is not one of its own sites.
       if (implementsCapability(rel, "network")) return NOTHING;

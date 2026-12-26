@@ -1,4 +1,5 @@
 {
+  "modules": ["./register.mjs"],
   "hooks": {
     "SessionStart": [
       {
@@ -29,6 +30,16 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs\" notice",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__anatomiya__find",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs\" allow",
             "timeout": 5
           }
         ]

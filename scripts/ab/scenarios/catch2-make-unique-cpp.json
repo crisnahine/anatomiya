@@ -1,0 +1,21 @@
+{
+  "name": "catch2-make-unique-cpp",
+  "repo": "github.com/catchorg/Catch2",
+  "commit": "0b6d5ed30b2ee59437c016d0587ced3b778470a4",
+  "area": "src/catch2/matchers",
+  "probe": "src/catch2/matchers/catch_matchers_predicate.hpp",
+  "prompt": "Add a header src/catch2/matchers/catch_matchers_boxed.hpp with a class template `BoxedMatcher<T>` in the namespace `Catch::Matchers`: a `MatcherBase<T>` that holds one other matcher for `T`, whatever its concrete type, so that it can be stored in a variable or returned from a function. Its constructor takes a matcher derived from `MatcherBase<T>`, copying an lvalue and moving an rvalue, and puts it on the heap as an object of its own concrete type, which the `BoxedMatcher` alone owns and which is deleted with it. `match` and the description are those of the held matcher. A `BoxedMatcher` can be moved but not copied. Do not include `<memory>`, which would slow down compiling every test that includes the header. Keep it small.",
+  "did": [
+    {
+      "name": "the header exists",
+      "changed": "^src/catch2/matchers/catch_matchers_boxed\\.hpp$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing Catch::Detail::make_unique",
+      "contains": "(?:\\bDetail::make_unique(?<!\\/\\/.*)(?<!\\/\\*(?:(?!\\*\\/)[\\s\\S])*)\\s*<|\\busing(?<!\\/\\/.*)(?<!\\/\\*(?:(?!\\*\\/)[\\s\\S])*)\\s+(?:namespace\\s+(?:::)?(?:Catch::)?Detail|(?:::)?(?:Catch::)?Detail::make_unique)\\s*;[\\s\\S]*?(?<![\\w:])make_unique(?<!\\/\\/.*)(?<!\\/\\*(?:(?!\\*\\/)[\\s\\S])*)\\s*<|\\bnamespace(?<!\\/\\/.*)(?<!\\/\\*(?:(?!\\*\\/)[\\s\\S])*)\\s+(?:Catch::)?Detail\\s*\\{[\\s\\S]*?(?<![\\w:])make_unique(?<!\\/\\/.*)(?<!\\/\\*(?:(?!\\*\\/)[\\s\\S])*)\\s*<|\\bnamespace(?<!\\/\\/.*)(?<!\\/\\*(?:(?!\\*\\/)[\\s\\S])*)\\s+(\\w+)\\s*=\\s*(?:::)?(?:Catch::)?Detail\\s*;[\\s\\S]*?\\b\\1::make_unique(?<!\\/\\/.*)(?<!\\/\\*(?:(?!\\*\\/)[\\s\\S])*)\\s*<)",
+      "in": "^src/catch2/matchers/catch_matchers_boxed\\.hpp$"
+    }
+  ]
+}

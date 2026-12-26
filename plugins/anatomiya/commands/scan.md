@@ -38,7 +38,8 @@ background refresh rescans at the start of each session and whenever HEAD moves.
    - how many files and areas, and how long it took
    - how many claims were stated, and how many printed as counts only
    - how much of the layout printed: the root directories that got a line versus the ones that
-     folded away, the test groups counted, and how many areas' roster lines state imports or reuse
+     folded away, the test groups counted, and how many areas' roster lines state imports, reuse or
+     calls elsewhere
    - which population the gates read: the baseline line names the pinned commit, or says no
      baseline is pinned. Unpinned means the claims are measured against the current working tree
      and no later check finding can exceed FIX
@@ -46,7 +47,9 @@ background refresh rescans at the start of each session and whenever HEAD moves.
      the run is counts over an arbitrary subset, not a scan of the repository. No repository size
      causes it
    - what it could not cover: files in no area, files that crashed the parser, files that failed to
-     parse, files over the per-file size cap, and history git could not read, which fails the author
+     parse, files over the per-file size cap, files that are not text, files in a directory nothing
+     was counted in, which is every file where all are in languages that are not scored, and history
+     git could not read, which fails the author
      gate on every claim
    - files this tool's grammar could not read, in Python, PHP, Go, Java, C#, Rust or Kotlin. The
      line says that is a syntax error or syntax the grammar does not cover, so do not tell the user
@@ -64,15 +67,18 @@ background refresh rescans at the start of each session and whenever HEAD moves.
    - that `.claude/anatomiya/refresh.lock`, a lock token beside it or `refresh.json` is a directory
      holding entries, so no refresh of the map can run in this checkout while it stays. Relay each
      line, and leave the directory for the user to remove
+   - that git shows the map as untracked, with what to add to which exclude file, and that a committed map
+     is no longer refreshed. Relay the line whole: it is the user's choice, so add nothing to that file and commit
+     nothing of the map unless they ask
    - every file in `.claude/rules/` this tool did not write, since those also reach the agent on
      every turn. The scanner names them one per line, and names separately any file carrying our
      frontmatter that no map lists, which it leaves alone rather than removing
 
    Report only the lines it printed. A line the scanner left out is zero, not a number to guess at.
 
-3. **Do not open the generated files with the Read tool.** Reading a context file permanently
-   suppresses its automatic injection for the rest of the session, which turns the map off for the
-   very session that just built it. Use `cat` or `head` through Bash if you need to show one.
+3. **Do not open the generated files with the Read tool, or with a bare `cat` or `head`.** Claude Code
+   counts each as a read of that file, and one it has read it no longer loads by itself, which turns the
+   map off for the very session that just built it. To show one, pipe it: `cat <file> | head -400`.
 
 4. Tell the user what reaches a session already running: it gets the new overview on its next
    prompt or tool call. An area file it has already read keeps its old counts until the window is
@@ -93,10 +99,9 @@ If it says a parser engine is not installed, run the readiness probe:
 node "${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs" doctor
 ```
 
-For a node-hosted engine (`oxc`, or `tree-sitter` reported absent),
-`node "${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs" setup` installs it.
-Tell the user first that setup runs npm in the plugin's own directory, which is the only command
-here that installs anything. Any other engine carries its own remedy on its doctor line, and npm
+For a node-hosted engine (`oxc`, or `tree-sitter` reported absent), tell the user to type
+`/anatomiya:setup`, which only they can start: it runs npm in the plugin's own directory, and is the only
+command here that installs anything. Any other engine carries its own remedy on its doctor line, and npm
 cannot install an interpreter. A grammar file that did not load is the plugin's own file, so its
 remedy is to reinstall the plugin and setup does not help. Then run the scan again.
 

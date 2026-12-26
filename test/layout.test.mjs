@@ -16,6 +16,7 @@ import {
   runnerOf,
   tally,
   testsLine,
+  unreadTestDir,
 } from "../plugins/anatomiya/lib/layout.mjs";
 import { isTestFile } from "../plugins/anatomiya/lib/test-shape.mjs";
 import { underTestTree } from "../plugins/anatomiya/lib/test-shape.mjs";
@@ -482,6 +483,7 @@ test("the namesake index carries the fields a pair would recompute", () => {
   assert.deepEqual(index.get("budget"), [
     {
       rel: "modules/budgets/spec/models/budget_spec.rb",
+      stem: "budget",
       dir: "modules/budgets/spec/models",
       bare: "modules/budgets/models",
       covers: new Set(),
@@ -496,6 +498,23 @@ test("a root whose files have no namesake reads zero of its own size", () => {
   const source = files(3, (i) => file(`app/workers/w${i}.rb`, "ruby"));
 
   assert.deepEqual(namesakeCompanions(source, [], "app/workers"), { with: 0, of: 3, root: null });
+});
+
+test("a test directory most of whose files are no test this tool knows says so, where the tests line names it", () => {
+  // tmux: `1 test file under regress`, beside 416 shell scripts its makefile runs.
+  const scripts = (dir, n) => files(n, (i) => file(`${dir}/case-${i}.sh`, "shell"));
+  const unread = (corpus) => unreadTestDir(corpus, testsLine(corpus));
+  const image = file("regress/image_test.py", "python");
+
+  assert.deepEqual(unread([...scripts("regress", 8), image]), { dir: "regress", tests: 1, of: 9 });
+  assert.equal(unread([...scripts("regress", 3), image]), null, "a quarter is no small share");
+  assert.equal(unread(scripts("regress", 8)), null, "no group names the directory");
+  assert.equal(unread([...scripts("scripts", 8), file("scripts/image_test.py", "python")]), null, "a directory not named for tests");
+  assert.deepEqual(unread([...scripts("tests", 8), file("tests/unit/image_test.py", "python")]), { dir: "tests", tests: 1, of: 9 }, "the group is below it");
+  assert.equal(unread([...scripts("old/tests", 8), file("tests/image_test.py", "python")]), null, "another project's own");
+  assert.equal(unread([...files(8, (i) => file(`regress/out-${i}.result`, null)), image]), null, "no source file");
+  assert.deepEqual(layoutFacts([...scripts("regress", 8), image]).unreadTests, { dir: "regress", tests: 1, of: 9 });
+  assert.equal("unreadTests" in layoutFacts([image]), false);
 });
 
 test("the tests line groups by runner and names the prefix each shares", () => {
@@ -949,8 +968,8 @@ test("a namesake whose root is the repository root names no directory", () => {
   assert.deepEqual(namesakeCompanions(source, tests, ""), { with: 2, of: 2, root: null });
 });
 
-test("one root reads the three indexes the corpus was walked for, and rebuilds none", () => {
-  // Both callers hold the whole corpus and build all three, so the record takes
+test("one root reads the indexes the corpus was walked for, and rebuilds none", () => {
+  // Both callers hold the whole corpus and build them all, so the record takes
   // them as one object rather than as a corpus and a chain of optional
   // arguments it could fall back to rebuilding them from.
   const corpus = [
@@ -962,7 +981,7 @@ test("one root reads the three indexes the corpus was walked for, and rebuilds n
   ];
   const indexes = layoutIndexes(corpus);
 
-  assert.deepEqual(Object.keys(indexes), ["testFiles", "mirrored", "byStem"]);
+  assert.deepEqual(Object.keys(indexes), ["testFiles", "mirrored", "byStem", "perLang", "matched", "named"]);
   assert.deepEqual(indexes.testFiles.map((f) => f.rel), [
     "spec/models/foo_spec.rb",
     "spec/models/bar_spec.rb",
@@ -971,6 +990,17 @@ test("one root reads the three indexes the corpus was walked for, and rebuilds n
   const root = { path: "app/models", dir: "app/models", files: corpus.slice(0, 3) };
 
   assert.deepEqual(rootFacts(root, indexes).companions, { with: 2, of: 3, root: "spec/models", ext: ".rb" });
+
+  // Nor walks every test there is: a repository of 500 packages asks this of each of them.
+  let walked = 0;
+  const testFiles = new Proxy(indexes.testFiles, {
+    get: (tests, key) => {
+      if (key !== "length") walked++;
+      return Reflect.get(tests, key);
+    },
+  });
+  assert.equal(rootFacts(root, { ...indexes, testFiles }).companions.with, 2);
+  assert.equal(walked, 0);
 });
 
 test("a Ruby file named for a test is one only where a test tree also says so", () => {
@@ -1451,6 +1481,103 @@ test("a file a test could be written for is source that holds something, outside
   ]) {
     assert.equal(isProducer(file(rel, lang, facets)), want, rel);
   }
+});
+
+test("a file no test is named for is read and owed none, and the source beside it keeps its count", () => {
+  for (const rel of ["db/V1.sql", "Dockerfile", "Makefile", "a.cmake", "meson.build", "justfile", "main.tf", "main.bicep", "default.nix", "a.jsonnet", "a.thrift", "a.y"]) {
+    assert.equal(isProducer(file(rel, language(rel))), false, `${rel}, ${language(rel)}`);
+  }
+  // What a build is told, in a language that holds source too.
+  for (const rel of ["build.sbt", "project/plugins.sbt", "binary/all-1.0.rockspec", "app.nimble", "a/build.gradle", "a/build.gradle.kts"]) {
+    assert.equal(isProducer(file(rel, language(rel))), false, `${rel}, ${language(rel)}`);
+  }
+  for (const rel of ["src/Cart.scala", "src/cart.lua", "src/cart.nim", "src/Cart.groovy", "src/Cart.kts"]) assert.equal(isProducer(file(rel, language(rel))), true, rel);
+  const corpus = [...files(30, (i) => file(`db/changes/V${i}.sql`, "sql")), ...["a", "b", "c"].map((s) => file(`src/${s}.ts`, "js")), file("src/a.test.ts", "js", { testRunner: "vitest" })];
+  const facts = layoutFacts(corpus, { minFiles: 3 });
+  assert.deepEqual(facts.roots.map((root) => [root.path, root.companions?.with, root.companions?.of]), [["db/changes", undefined, undefined], ["src", 1, 3]]);
+});
+
+test("no count is taken where another language's tests answer for a family that has none of its own", () => {
+  const counted = (lang, source, tests) => {
+    const own = files(3, (i) => file(source(i), lang));
+    return "companions" in rootFacts({ path: "src", dir: "src", files: own }, layoutIndexes([...own, ...tests]));
+  };
+  const java = (i) => `src/main/java/app/Part${i}.java`;
+  const spock = file("src/test/groovy/app/Part0Spec.groovy", "groovy", { testRunner: "Spock", testCalls: true });
+  const junit = file("src/test/java/app/Part0Test.java", "java", { testRunner: "junit", testCalls: true });
+  assert.equal(counted("java", java, [spock]), false, "Spock tests Java");
+  assert.equal(counted("java", java, [spock, junit]), true);
+  assert.equal(counted("csharp", (i) => `Rules/Rule${i}.cs`, [file("Tests/Rules/Rule0.tests.ps1", "powershell", { testRunner: "Pester", testCalls: true })]), false, "Pester tests cmdlets");
+  assert.equal(counted("python", (i) => `src/a${i}.py`, [file("src/a_test.go", "go", { testRunner: "go test", testCalls: true })]), true, "Go tests no Python");
+  assert.equal(counted("csharp", (i) => `src/App/Part${i}.cs`, [file("tests/App.Tests/Part0Tests.fs", "fsharp", { testRunner: "xunit", testCalls: true })]), false, "F# tests C#");
+  assert.equal(counted("java", java, [file("src/test/kotlin/app/Part0Test.kt", "kotlin", { testRunner: "junit", testCalls: true })]), true, "both are parsed, and Java keeps its count");
+  // Most of a Hardhat project's tests are JavaScript, whatever its few Foundry files answer.
+  const forge = files(2, (i) => file(`test/Part${i}.t.sol`, "solidity", { testRunner: "Foundry", testCalls: true }));
+  const chai = files(3, (i) => file(`test/Part${i}.test.js`, "js", { testRunner: "chai", testCalls: true }));
+  const contract = (i) => `contracts/Part${i}.sol`;
+  assert.equal(counted("solidity", contract, forge), true);
+  assert.equal(counted("solidity", contract, [...forge, ...chai]), false, "Hardhat");
+});
+
+test("a language read as text is told a low count only where its tests are seen to answer it by name", () => {
+  const spec = (rel) => file(rel, "lua", { testRunner: "busted", testCalls: true });
+  const at = (dir, corpus) => rootFacts({ path: dir, dir, files: corpus.filter((f) => f.rel.startsWith(`${dir}/`)) }, layoutIndexes(corpus)).companions;
+  const lua = (dir, names) => names.map((s) => file(`${dir}/${s}.lua`, "lua"));
+  const untested = lua("src/app/db", ["pool", "query", "row"]);
+  const named = ["cart", "order", "price"];
+
+  // Tests that match nothing say nothing about the files, and one match in a hundred says no more.
+  assert.equal(at("src/app/db", [...untested, spec("spec/smoke_spec.lua")]), undefined);
+  assert.equal(at("src/app/db", [...untested, spec("spec/row_spec.lua")]), undefined);
+  // Most of the files answered is a fact on its own.
+  assert.equal(at("src/app/db", [...untested, spec("spec/row_spec.lua"), spec("spec/pool_spec.lua")]).with, 2);
+  // Three sources answered elsewhere say the names are read right, and then the zero is the repository's.
+  const seen = [...untested, ...lua("src/app/shop", named), ...named.map((s) => spec(`spec/${s}_spec.lua`))];
+  assert.deepEqual(at("src/app/db", seen), { with: 0, of: 3, root: null, ext: ".lua" });
+  // Unless a test carries a file's name and was refused for where it sits, or for how it is spelled.
+  const twin = [file("src/web/db/pool.lua", "lua"), spec("spec/pool_spec.lua")];
+  assert.equal(at("src/app/db", [...seen, ...twin]), undefined);
+  assert.equal(at("src/app/db", [...seen, spec("spec/Pool_spec.lua")]), undefined);
+  // What holds its own tests is said either way.
+  const inline = file("src/app/db/self.lua", "lua", { inlineTests: true });
+  assert.deepEqual(at("src/app/db", [...untested, inline, spec("spec/smoke_spec.lua")]), { with: 0, of: 0, root: null, inline: 1, ext: ".lua" });
+  // A parsed language has its layouts read, and keeps its zero.
+  const ruby = files(3, (i) => file(`app/m${i}.rb`, "ruby"));
+  assert.equal(at("app", [...ruby, file("spec/smoke_spec.rb", "ruby", { testRunner: "rspec" })]).with, 0);
+});
+
+test("a parsed language's zero is not said where a test read as text carries the name of one of its files", () => {
+  const at = (lang, source, tests) => {
+    const own = ["cart", "order", "price"].map((s) => file(source(s), lang));
+    const dir = own[0].rel.slice(0, own[0].rel.lastIndexOf("/"));
+    return rootFacts({ path: dir, dir, files: own }, layoutIndexes([...own, ...tests])).companions;
+  };
+  const js = (s) => `lib/${s}.js`;
+  const bats = (s) => file(`test/${s}.bats`, "shell", { testRunner: "Bats", testCalls: true });
+  assert.equal(at("js", js, [bats("cart")]), undefined);
+  assert.equal(at("java", (s) => `src/main/java/app/${s[0].toUpperCase()}${s.slice(1)}.java`, [file("test/app/cart_test.clj", "clojure", { testRunner: "clojure.test", testCalls: true })]), undefined);
+  // One of another name says nothing of these files, and neither does a parsed test nobody matched.
+  assert.deepEqual(at("js", js, [bats("smoke")]), { with: 0, of: 3, root: null, ext: ".js" });
+  assert.deepEqual(at("js", js, [file("test/cart_test.go", "go", { testRunner: "go test", testCalls: true })]), { with: 0, of: 3, root: null, ext: ".js" });
+  // A count that is no zero is the language's own tests seen to answer it.
+  assert.equal(at("js", js, [bats("order"), file("lib/cart.test.js", "js", { testRunner: "vitest", testCalls: true })]).with, 1);
+});
+
+test("a header is counted by the tests of the C++ that includes it, and a helper's own header is no test", () => {
+  const gtest = { testRunner: "GoogleTest", testCalls: true };
+  const names = ["hash", "pool", "ring"];
+  const corpus = [
+    ...names.map((s) => file(`include/lib/${s}.h`, "c")),
+    ...names.map((s) => file(`test/lib/${s}_test.cc`, "cpp", gtest)),
+    file("test/test_util.h", "c"),
+  ];
+  const indexes = layoutIndexes(corpus);
+  assert.equal(indexes.testFiles.length, 3);
+  assert.deepEqual(rootFacts({ path: "include/lib", dir: "include/lib", files: corpus.slice(0, 3) }, indexes).companions, { with: 3, of: 3, root: "test", ext: ".h" });
+  // Seen to answer the one language of C's, they are seen to answer them all.
+  const plain = files(3, (i) => file(`include/other/x${i}.h`, "c"));
+  const defined = [...names.map((s) => file(`src/lib/${s}.cc`, "cpp")), ...corpus.slice(3), ...plain];
+  assert.equal(rootFacts({ path: "include/other", dir: "include/other", files: plain }, layoutIndexes(defined)).companions.with, 0);
 });
 
 test("a root's namesake count leaves out what sits under a test tree inside the root", () => {

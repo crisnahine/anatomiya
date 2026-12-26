@@ -36,6 +36,7 @@ export const CAVEATS = Object.freeze({
   NO_MAP: "no-map",
   NO_BASE_REF: "no-base-ref",
   NO_MERGE_BASE: "no-merge-base",
+  OWN_BASE: "own-base",
   NOTHING_EXAMINED: "nothing-examined",
   SHALLOW_NO_HISTORY: "shallow-no-history",
   SHALLOW_UNFETCHED: "shallow-unfetched",

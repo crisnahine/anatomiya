@@ -261,6 +261,10 @@ function rootLine(r) {
  */
 export const TESTS_GROUPS = 3;
 
+/** What the groups leave out: a test directory most of whose files this tool cannot tell for tests. */
+export const unreadClause = ({ dir, tests, of }) => 
+  `only ${tests} of ${of} source files under ${pathText(dir)} ${tests === 1 ? "was recognised as a test" : "were recognised as tests"}`;
+
 /**
  * One line for the whole repository's tests, and the namesake count of the
  * largest source root that has one.
@@ -286,6 +290,7 @@ function testsLineText(layout) {
   });
   const rest = layout.tests.length - shown.length;
   if (rest > 0) parts.push(`and ${rest} more`);
+  if (layout.unreadTests) parts.push(unreadClause(layout.unreadTests));
 
   const top = layout.roots.find((r) => !r.testRoot && r.companions && r.exts.length > 0);
   if (top) {
@@ -466,10 +471,11 @@ export function layoutSummary(layout, areas = []) {
           .join(", ");
   const withImports = areas.filter((a) => a.imports?.length > 0).length;
   const withReuse = areas.filter((a) => a.reused?.length > 0).length;
+  const withCalls = areas.filter((a) => a.called?.length > 0).length;
 
   return (
     `layout: ${plural(layout.roots.length, "root")}, ${layout.more.roots} folded, tests: ${testsPart}; ` +
-    `roster lines: ${plural(withImports, "area")} with imports, ${withReuse} with reuse`
+    `roster lines: ${plural(withImports, "area")} with imports, ${withReuse} with reuse, ${withCalls} with calls elsewhere`
   );
 }
 

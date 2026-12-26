@@ -8,11 +8,12 @@
  * other dimension. Nothing here imports `registry.mjs`, because `registry.mjs`
  * imports this file.
  */
-import { templateMountsByName } from "./langs.mjs";
+import { ENGINES, engineOf, language, LANGUAGES, templateMountsByName } from "./langs.mjs";
 import { componentProps, isFunctionLike } from "./walk.mjs";
 import { attrName, jsxElementNames, jsxName, makesComponent, typedAsComponent, yieldsJsx } from "./dimensions-jsx.mjs";
 import { addPathSites, CLASSES, classifyWord, fileStem, namesWellKnown } from "./stems.mjs";
 import { encode } from "./encode.mjs";
+import { coveredStem, namesATest } from "./test-shape.mjs";
 
 const NAMESPACE = new Set(["TSModuleDeclaration"]);
 
@@ -134,12 +135,20 @@ export function classifyBasename(rel) {
   return /^\d+$/.test(named) ? null : classifyWord(named);
 }
 
+// `CMakeLists.txt` and `Makefile.PL`: the tool reads that name and no other, so nobody chose its casing.
+const NAMED_BY_A_TOOL = new Set(LANGUAGES.flatMap((l) => l.filenames));
+
 /** The word a file's name is read as, or null where it has none to read. */
 function stemWord(rel) {
   const base = rel.slice(rel.lastIndexOf("/") + 1);
   const stem = fileStem(rel);
-  if (stem === base) return null;
-  return stem.replace(/^\d+[-_]/, "");
+  if (stem === base || NAMED_BY_A_TOOL.has(base)) return null;
+  const word = stem.replace(/^\d+[-_]/, "");
+  // A test's `_spec` is an underscore its runner chose: `least-connections_spec.lua` is a kebab-case name. So is
+  // the `test-` usethis puts ahead of an R file's name; in C and C++ nobody but the repository picks one.
+  const lang = language(rel);
+  const covered = engineOf(lang) === ENGINES.lexical.id && namesATest(rel, lang) ? coveredStem(word, lang) : null;
+  return covered !== null && (word.startsWith(covered) || !["c", "cpp"].includes(lang)) ? covered : word;
 }
 
 /**
@@ -187,14 +196,22 @@ const spellsEveryClass = (word) => /^[\p{Ll}\p{Lo}\d]+$/u.test(word);
  * reads a capital-initial element as a component, so `SBA.jsx` holding `SBA` is
  * an acronym component, and the only name that cleared a PascalCase claim,
  * `Sba.jsx`, no longer matched it. Outside JSX it stays the SCREAMING case
- * `classifyWord` refuses, the way `DEBUG.ts` is.
+ * `classifyWord` refuses, the way `DEBUG.ts` is. In a language read as text it is
+ * no site: Perl finds `Mojo::JSON` by the file name `JSON.pm` and by no other.
  */
 export function namesASite(rel, facets = null) {
   const word = stemWord(rel);
   if (word === null || spellsEveryClass(word)) return false;
-  if (facets?.jsx === true && /^\p{Lu}[\p{Lu}\d]*$/u.test(word)) return false;
+  if ((facets?.jsx === true || facets?.asText) && /^\p{Lu}[\p{Lu}\d]*$/u.test(word)) return false;
   return !/[[\]$+()@]/.test(word) && !/^_+[\p{Ll}\p{Lo}\d]+$/u.test(word);
 }
+
+/**
+ * The kind of a file read as text (B84), one to a language: a script beside C files is named by its own habit. C and
+ * C++ share theirs, since `.h` is either.
+ */
+export const textKind = (lang) => `text ${lang === "cpp" ? "c" : lang}`;
+export const isTextKind = (kind) => kind.startsWith("text ");
 
 /**
  * Which population a file belongs to for a learned naming row.
@@ -202,14 +219,15 @@ export function namesASite(rel, facets = null) {
  * Measured against the three alternatives: the extension is wrong on 5.4% to
  * 23.9% of `.tsx` files across three repositories, "the primary export is used
  * as a JSX element somewhere" needs a repository-wide usage index nothing
- * builds, and a hook file holds no JSX so it already lands on this side of the
- * line. A record from a build that carried no facets reads as a module, which
+ * builds, and a hook file mostly holds no JSX so it already lands on this side
+ * of the line. A record from a build that carried no facets reads as a module, which
  * is what every file was before this existed.
  */
 const splitByJsx = (record) => (record?.facets?.jsx === true ? "jsx" : "module");
 
-// A component file is named by its framework's habit, not by the modules beside it.
-const splitByComponent = (record) => (record?.facets?.embedded ? "component" : splitByJsx(record));
+// A component file is named by its framework's habit, not by the modules beside it, and a script or a C file by its
+// own language's, not by the JavaScript or Ruby it sits with.
+const splitByComponent = (record) => (record?.facets?.asText ? textKind(record.facets.asText) : record?.facets?.embedded ? "component" : splitByJsx(record));
 
 export const NAMING_CORPUS = [
   {
@@ -234,11 +252,12 @@ export const NAMING_CORPUS = [
     splitBy: splitByComponent,
     precision: "precise",
     applicabilityPredicate: {
-      sites: "a file whose stem does not match every naming class at once; a single lowercase word and a bare filename do match them all and are not sites, and neither is a name a file router reads (`[id]`, `$param`, `+page`, or one word under a leading underscore such as `_app`), and neither is a stem of capitals alone in a file that holds JSX, which React reads as a component (`SBA.jsx`). A stem spelling none of the four is a site the scan does not classify and the check counts against a stated claim",
+      sites: "a file whose stem does not match every naming class at once; a single lowercase word and a bare filename do match them all and are not sites, and neither is a name a file router reads (`[id]`, `$param`, `+page`, or one word under a leading underscore such as `_app`), and neither is a stem of capitals alone in a file that holds JSX, which React reads as a component (`SBA.jsx`), or in one read as text, whose module may be found by it (`JSON.pm`). In a file read as text a test runner's suffix is no part of the name. A stem spelling none of the four is a site the scan does not classify and the check counts against a stated claim, but for capitals and digits alone where the class is PascalCase",
       blind: null,
     },
     // None of the seven tree-sitter languages: each names a file by its own rule, so the row would state a default (H52).
-    langs: ["js", "jsx", "ruby", "vue", "svelte"],
+    // Of those read lexically, the ones whose repositories were measured to differ (C76).
+    langs: ["js", "jsx", "ruby", "vue", "svelte", "c", "cpp", "julia", "lua", "perl", "r", "shell"],
     classify: classifyBasename,
     // Which names answer the claim at all. Separate from `classify` because
     // the scan votes with the class and the check enforces over the site, and
@@ -475,7 +494,7 @@ export const NAMING_AST = [
     applicabilityPredicate: {
       // Module level only, matching function_style's altitude: a method answers
       // to its class's convention, which is a different sentence.
-      sites: "a file declaring a module-level function, or binding one to a module-level variable, under a name that spells a naming class; a function whose body yields JSX, one bound to a name annotated as a React component type (FC, FunctionComponent, ComponentType), or one whose name this file renders as an element, is a component whose name JSX decides and is not a site, and one this file calls with new or reads a prototype off is a constructor and is not a site either. In a Vue file a PascalCase function is taken for a component the template renders, and a Svelte component's `export let` declares a prop; neither is a site",
+      sites: "a file declaring a module-level function, or binding one to a module-level variable, under a name that spells a naming class; a function whose body yields an element, in JSX or by `React.createElement`, one bound to a name annotated as a React component type (FC, FunctionComponent, ComponentType), or one whose name this file renders as an element, is a component whose name JSX decides and is not a site, and one this file calls with new or reads a prototype off is a constructor and is not a site either. In a Vue file a PascalCase function is taken for a component the template renders, and a Svelte component's `export let` declares a prop; neither is a site",
       blind: null,
     },
     langs: ["js", "jsx", "vue", "svelte"],

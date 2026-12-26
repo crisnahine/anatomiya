@@ -86,13 +86,15 @@ const STRUCTURAL = [
 // A number opens a list only before a space or the end, so `13.x` and `404.vue` are names.
 const BLOCK_MARKER = /^(?:[#>*+-]+|\d+[.)](?=\s|$))\s*/;
 
+const PRINTABLE_ASCII = /^[ -~]*$/;
+
 // Built on the first cap: most hook processes import this module and never cap.
 let graphemes = null;
 const segmenter = () => (graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" }));
 
-/** Strip anything that is not printable, then collapse runs of spaces. */
+/** Strip anything that is not printable or not seen, then collapse runs of spaces. */
 export function printableOnly(s) {
-  return s.replace(UNPRINTABLE, " ").replace(/ {2,}/g, " ").trim();
+  return s.replace(INVISIBLE, "").replace(UNPRINTABLE, " ").replace(/ {2,}/g, " ").trim();
 }
 
 /**
@@ -102,6 +104,8 @@ export function printableOnly(s) {
  * value into structure.
  */
 function capGraphemes(s, max) {
+  // Nearly every path is printable ASCII, where each character is a grapheme of its own and the segmenter has nothing to say.
+  if (PRINTABLE_ASCII.test(s)) return s.length <= max ? s : s.slice(0, max) + "…";
   const out = [];
   const budget = max * UNITS_PER_GRAPHEME;
   let units = 0;
@@ -127,7 +131,7 @@ function neutralise(value) {
   // An absent value still has to come through, so it becomes the empty string
   // rather than returning early: a path is always quoted, empty or not.
   let s = value == null ? "" : String(value).normalize("NFKC");
-  s = printableOnly(s.replace(INVISIBLE, ""));
+  s = printableOnly(s);
   for (const re of STRUCTURAL) s = s.replace(re, " ");
   s = s.replace(/ {2,}/g, " ").trim();
 
@@ -190,6 +194,13 @@ export function encode(value, { max = MAX } = {}) {
 
 /** A path, which is refused outright where it mixes scripts. */
 export const encodePath = (p) => quotePath(sanitisePath(p));
+
+// A name a repository chose is shown as it is only where it cannot carry a
+// line break or a quote into the reason the model reads.
+const PLAIN_PATH = /^[\w./@+-]+$/;
+
+/** A path as a hook's reason spells it: bare where every character is plain, encoded where one is not. */
+export const reasonPath = (p) => (PLAIN_PATH.test(p) ? p : encodePath(p));
 
 /**
  * The first real line of a subprocess's own output, so a failure names its own

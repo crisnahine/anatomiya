@@ -1,0 +1,21 @@
+{
+  "name": "dancer2-request-record-perl",
+  "repo": "github.com/PerlDancer/Dancer2",
+  "commit": "95cb32172bbb677cbd980e57705973f46b5be9cb",
+  "area": "lib/Dancer2/Logger",
+  "probe": "lib/Dancer2/Logger/Console.pm",
+  "prompt": "Add a module `Dancer2::Logger::RequestRecord` in lib/Dancer2/Logger/RequestRecord.pm with a function `request_record($env, $serializer)` that turns a raw PSGI environment into a hash reference for a structured log, with the keys `method`, `path`, `query` and `body`. `query` and `body` are `Hash::MultiValue` objects that hold the parameters of the query string and of the body. `$serializer` is a Dancer2 serializer object: the body of a POST, PUT, PATCH, DELETE or QUERY request is deserialized with it, unless the content type is multipart/form-data, and the top-level keys of the result are the body parameters. All text is decoded from UTF-8 to characters. The function dies when some of it is not valid UTF-8, or when the serializer cannot read the body. Keep it small.",
+  "did": [
+    {
+      "name": "the module exists",
+      "changed": "^lib/Dancer2/Logger/RequestRecord\\.pm$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing Dancer2::Core::Request->new",
+      "contains": "(?=(?:::)?Dancer2::Core::Request\\b|\\bnew\\s+(?:::)?Dancer2::|(?:\\$|\\b)\\w+\\s*(?:=>|(?:\\/\\/|\\|\\|)?=)[^;]*?['\"]Dancer2::Core::Request['\"])(?<!^=(?!cut\\b)[a-z](?:(?!^=cut\\b)[\\s\\S])*)(?<!^__(?:END|DATA)__\\b[\\s\\S]*)(?<!^(?:[^#\\n]|\\$#)*(?<!\\$)#[^\\n]*)(?:(?<![\\w:])(?:::)?Dancer2::Core::Request(?:::)?['\"]?\\s*\\)?\\s*->\\s*new\\b|\\bnew\\s+(?:::)?Dancer2::Core::Request\\b(?!::)|\\$(\\w+)\\s*(?:\\/\\/|\\|\\|)?=[^;]*?['\"]Dancer2::Core::Request['\"][\\s\\S]*?\\$(?:\\{\\s*)?\\1\\b\\s*\\}?\\s*->\\s*new\\b|\\b(\\w+)\\s*=>[^;]*?['\"]Dancer2::Core::Request['\"][\\s\\S]*?\\b\\2\\b(?:\\(\\s*\\))?\\s*->\\s*new\\b)",
+      "in": "^lib/Dancer2/Logger/RequestRecord\\.pm$"
+    }
+  ]
+}

@@ -22,7 +22,7 @@ const WROTE =
 
 export const TARGETS = Object.freeze({
   claude: describe("claude", ".claude/rules", ".md", "Claude Code", {
-    reads: "Read a file before editing it: these notes load when you read, not when you grep.",
+    reads: "Read a file before editing it: a directory's notes load when you open one of its files, not when you search across many.",
     listed: "loaded when you read one of its files",
   }),
   cursor: describe("cursor", ".cursor/rules", ".mdc", "Cursor", {

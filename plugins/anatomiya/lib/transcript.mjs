@@ -55,6 +55,12 @@ export function echoEventOf(entry) {
   return [].concat(entry.attachment.content ?? []).filter((text) => typeof text === "string");
 }
 
+/** The instruction files a record says Claude Code itself put in the context, each file's text without its frontmatter. */
+export function instructionsIn(entry) {
+  if (entry?.type !== "attachment" || entry.attachment?.type !== "instructions" || !Array.isArray(entry.attachment.files)) return [];
+  return entry.attachment.files.map((file) => file?.content).filter((text) => typeof text === "string");
+}
+
 /**
  * `echoEventOf` for one transcript line. Parsed rather than searched, so a
  * tool result quoting a map is not a delivery.
@@ -103,28 +109,52 @@ export function sessionStartIn(head) {
   return null;
 }
 
-/** A user entry a person wrote: a tool's result and a hook's block reason are written as user entries too. */
+/** A user entry a person wrote: a tool's result, a hook's block reason and a compaction's summary are written as user entries too. */
 const isPersonEntry = (entry) =>
-  entry?.type === "user" && entry.isMeta !== true && !(Array.isArray(entry.message?.content) && entry.message.content.some((part) => part?.type === "tool_result"));
+  entry?.type === "user" && entry.isMeta !== true && entry.isCompactSummary !== true && !(Array.isArray(entry.message?.content) && entry.message.content.some((part) => part?.type === "tool_result"));
 
 /**
- * The moment this turn's prompt arrived, or null where the tail names none.
- *
- * The last user entry that a person wrote, since any other would move the
- * turn's start past the commits it made. Read from the end, so a long session
- * parses only the lines after its last prompt.
+ * The last record ahead of `end` that `is` accepts, and where its line starts,
+ * or null. `holds` is text every such line has. Found from the end, so a long
+ * session parses only the lines after the answer.
  */
-export function turnStartIn(tail) {
-  if (typeof tail !== "string") return null;
-  const lines = tail.split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (!lines[i].includes("\"user\"")) continue;
-    const entry = parsed(lines[i]);
-    if (!isPersonEntry(entry)) continue;
-    const ms = Date.parse(entry.timestamp);
-    return Number.isFinite(ms) ? ms : null;
+function lastRecord(text, holds, is, end = text.length) {
+  let at = end;
+  while (at > 0 && (at = text.lastIndexOf(holds, at - 1)) !== -1) {
+    const start = text.lastIndexOf("\n", at) + 1;
+    const stop = text.indexOf("\n", at);
+    const entry = parsed(text.slice(start, stop === -1 ? text.length : stop));
+    if (is(entry)) return { entry, start };
+    at = start;
   }
   return null;
+}
+
+// The entry that opened the turn: the last user entry that a person wrote, since any other would move
+// the turn's start past the commits it made.
+const openingOf = (tail) => (typeof tail === "string" ? lastRecord(tail, "\"user\"", isPersonEntry) : null);
+
+const momentOf = (record) => {
+  const ms = Date.parse(record?.entry.timestamp);
+  return Number.isFinite(ms) ? ms : null;
+};
+
+/** The moment this turn's prompt arrived, or null where the tail names none. */
+export const turnStartIn = (tail) => momentOf(openingOf(tail));
+
+const endsTurn = (entry) => entry?.type === "assistant" && entry.isSidechain !== true && entry.message?.stop_reason === "end_turn";
+
+/**
+ * The moment an earlier turn last came to its end, or null where the tail
+ * names none: what was saved since is what no stop has read yet.
+ *
+ * Not the turn's own start. A turn somebody interrupted never reached a stop,
+ * and a subagent in the background saves its files before the notification
+ * that opens the turn, so read from the start neither's work is ever judged.
+ */
+export function lastStopIn(tail) {
+  const opening = openingOf(tail);
+  return opening === null ? null : momentOf(lastRecord(tail, "\"end_turn\"", endsTurn, opening.start));
 }
 
 // The completion of a call run in the background opens with this tag, and the first id it names is the call it ends.
@@ -170,9 +200,15 @@ export function turnOpenersIn(records) {
   return { opened, launched };
 }
 
+// The tools that write the one file they are handed, and the input that names it.
+const WRITES_ONE = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
+
 /**
  * The session's tool calls in this tail, each from the moment its call was
  * written to the moment it returned, or empty where the tail stamps none.
+ * `file` is the one file a call could write, on the tools that name theirs,
+ * and one of those that failed or was refused wrote nothing and is left out. A
+ * command that failed may have written first.
  *
  * A call run in the background returns as it starts, so it runs on to the
  * first record of its completion: the queue entry made as it ended, or the
@@ -192,8 +228,8 @@ export function toolCallsIn(tail) {
     if (!Number.isFinite(ms)) continue;
     const content = entry.message?.content;
     for (const part of Array.isArray(content) ? content : []) {
-      if (part?.type === "tool_use" && typeof part.id === "string") started.set(part.id, ms);
-      if (part?.type === "tool_result" && typeof part.tool_use_id === "string") returned.set(part.tool_use_id, ms);
+      if (part?.type === "tool_use" && typeof part.id === "string") started.set(part.id, { from: ms, file: part.input?.[WRITES_ONE[part.name]] });
+      if (part?.type === "tool_result" && typeof part.tool_use_id === "string") returned.set(part.tool_use_id, { at: ms, failed: part.is_error === true });
     }
     const notice =
       entry.type === "queue-operation" ? entry.content : entry.attachment?.type === "queued_command" ? entry.attachment.prompt : entry.type === "user" ? content : null;
@@ -201,5 +237,10 @@ export function toolCallsIn(tail) {
     const id = finishedCallOf(notice);
     if (id !== null) finished.set(id, Math.min(finished.get(id) ?? ms, ms));
   }
-  return [...started].flatMap(([id, from]) => (returned.has(id) ? [{ from, to: Math.max(returned.get(id), finished.get(id) ?? 0) }] : []));
+  return [...started].flatMap(([id, { from, file }]) => {
+    const names = typeof file === "string";
+    const end = returned.get(id);
+    if (end === undefined || (names && end.failed)) return [];
+    return [{ from, to: Math.max(end.at, finished.get(id) ?? 0), ...(names ? { file } : {}) }];
+  });
 }

@@ -1,0 +1,21 @@
+{
+  "name": "libxev-file-workers-zig",
+  "repo": "github.com/mitchellh/libxev",
+  "commit": "451a2bc03644c2b70fb28a808313d12989bfa8e3",
+  "area": "src",
+  "probe": "src/linux/timerfd.zig",
+  "prompt": "Add src/linux/file_workers.zig defining a struct `FileWorkers`: the worker threads that blocking reads of regular files run on, since epoll cannot wait for those. `FileWorkers.create(max_threads: u32)` returns it by value and cannot fail. It runs at most `max_threads` threads, or one per CPU when that is 0, or a single one when the number of CPUs cannot be read, and starts none of them until there is a job. `submit` takes a job from any thread without allocating, where a job is a struct with a callback that gets a pointer to the job, and `destroy` stops the threads and waits for them. Keep it small.",
+  "did": [
+    {
+      "name": "the module exists",
+      "changed": "^src/linux/file_workers\\.zig$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing ThreadPool.init",
+      "contains": "(?<!^(?:[^\"'/\\n]|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|/(?!/))*//[^\\n]*)(?:(?:@import\\(\"(?:\\.\\./)+ThreadPool\\.zig\"\\)|[\\w)]\\.ThreadPool)\\s*\\.\\s*init\\s*\\(|\\w+\\s*:\\s*(?:@import\\(\"(?:\\.\\./)+ThreadPool\\.zig\"\\)|(?:@import\\(\"[^\"\\n]*\"\\)|\\w+)(?:\\.\\w+)*?\\.ThreadPool)\\s*=\\s*\\.init\\s*\\(|\\b(?<f>\\w+)\\s*:\\s*(?:@import\\(\"(?:\\.\\./)+ThreadPool\\.zig\"\\)|(?:@import\\(\"[^\"\\n]*\"\\)|\\w+)(?:\\.\\w+)*?\\.ThreadPool)\\s*,[\\s\\S]*?(?<!^(?:[^\"'/\\n]|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|/(?!/))*//[^\\n]*)\\.\\k<f>\\s*=\\s*\\.init\\s*\\(|\\)\\s*(?:@import\\(\"(?:\\.\\./)+ThreadPool\\.zig\"\\)|(?:@import\\(\"[^\"\\n]*\"\\)|\\w+)(?:\\.\\w+)*?\\.ThreadPool)\\s*\\{\\s*return\\s+\\.init\\s*\\()|(?<![\\s\\S])(?=[\\s\\S]*?^[ \\t]*(?:pub\\s+)?const\\s+(?<a>\\w+)\\s*=\\s*(?:@import\\(\"(?:\\.\\./)+ThreadPool\\.zig\"\\)|(?:@import\\(\"[^\"\\n]*\"\\)|\\w+)(?:\\.\\w+)*?\\.ThreadPool)\\s*;)[\\s\\S]*?(?<!^(?:[^\"'/\\n]|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|/(?!/))*//[^\\n]*)(?:(?<![\\w.])\\k<a>\\s*\\.\\s*init\\s*\\(|\\b\\w+\\s*:\\s*\\k<a>\\s*=\\s*\\.init\\s*\\(|\\b(?<g>\\w+)\\s*:\\s*\\k<a>\\s*,[\\s\\S]*?(?<!^(?:[^\"'/\\n]|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|/(?!/))*//[^\\n]*)\\.\\k<g>\\s*=\\s*\\.init\\s*\\(|\\)\\s*\\k<a>\\s*\\{\\s*return\\s+\\.init\\s*\\()",
+      "in": "^src/linux/file_workers\\.zig$"
+    }
+  ]
+}

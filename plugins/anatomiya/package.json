@@ -18,6 +18,7 @@
   },
   "files": [
     ".claude-plugin/plugin.json",
+    "assets/",
     "bin/",
     "commands/",
     "grammars/",

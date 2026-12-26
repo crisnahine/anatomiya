@@ -24,7 +24,6 @@ test("a site counted in an enclosing area is FIX whatever that area's baseline, 
   const own = area("src", [stated("k")]);
   assert.deepEqual(verdictFor({ path: "src/a.ts", oldPath: null }, { dim: own.dimensions[0], from: null }, { area: own }), { severity: "MUST-FIX", reason: "all 40 baseline sites conform" });
   assert.deepEqual(verdictFor({ path: "src/core/a.ts", oldPath: null }, { dim: own.dimensions[0], from: "src" }, { area: area("src/core", []) }), countedIn("src"));
-  assert.deepEqual(verdictFor({ path: "lib/a.ts", oldPath: null }, null, { area: null }), { severity: "NIT", reason: "no convention counted here" });
 });
 
 test("MUST-FIX is withheld where the area's own globs never delivered the claim to the path, and names which half missed", () => {

@@ -12,7 +12,7 @@
  * It imports the registry and the path slices, two leaves, and nothing else,
  * because `facets.mjs` reads it and the parser child reads the facets.
  */
-import { assertKeyed, familyOf, hostedBy, isComponent, langHas } from "./langs.mjs";
+import { assertKeyed, familyOf, hostedBy, idSet, isComponent, langHas, LUA_FAMILY, reachesOf } from "./langs.mjs";
 import { baseOf, dirOf, stemOf } from "./paths.mjs";
 
 // `_spec.rb` and `_test.rb` are how Ruby spells the same thing the dotted forms
@@ -158,11 +158,110 @@ export const FAMILY_TEST_NAMES = {
   kotlin: JVM_NAMES,
 };
 
+// What a language read lexically calls a test where nothing below says otherwise. Each is a word a producer wears
+// too, so it names a test only under a test tree.
+const ANY_NAMES = {
+  prefixes: ["test_", "test-"],
+  suffixes: ["_test", "_tests", "_spec", "-test", "-tests", "-spec"],
+  camel: ["Tests", "Test"],
+};
+// JavaScript's own spelling, which the languages beside it and zsh's tests take up. Not everyone's: `seed.test.sql` is what a test loads.
+const DOTTED_NAMES = { ...ANY_NAMES, suffixes: [".test", ".spec", ...ANY_NAMES.suffixes] };
+// Quick, Kiwi and Specta call a file of cases a spec.
+const SPEC_NAMES = { ...ANY_NAMES, camel: ["Spec", ...ANY_NAMES.camel] };
+// A testbench is a module that drives another, wherever it is kept, and nothing else is so named.
+const BENCH_NAMES = { ...ANY_NAMES, prefixes: ["tb_", ...ANY_NAMES.prefixes], suffixes: ["_tb", ...ANY_NAMES.suffixes], alone: /^tb_|_tb$/ };
+
+// mini.test and luaunit collect `test_*.lua`, a name plenary ships a module of its own under. busted runs a MoonScript spec beside a Lua one.
+const LUA_NAMES = { suffixes: ["_spec", "_test"], prefixes: ["test_"], alone: /_(?:spec|test)$/ };
+
+// Where the language's own tool collects by the name, or its libraries agree on one.
+const LEXICAL_TEST_NAMES = {
+  dart: { suffixes: ["_test"], alone: true },
+  // ExUnit collects a script. Phoenix ships the module its users' tests are written with as `conn_test.ex`.
+  elixir: { suffixes: ["_test"], alone: true, collects: /\.exs$/ },
+  erlang: { suffixes: ["_SUITE", "_tests"], alone: true },
+  lua: LUA_NAMES,
+  teal: LUA_NAMES,
+  moonscript: LUA_NAMES,
+  yuescript: LUA_NAMES,
+  luau: { ...DOTTED_NAMES, alone: /[._](?:spec|test)$/ },
+  coffeescript: DOTTED_NAMES,
+  arkts: DOTTED_NAMES,
+  glimmerjs: DOTTED_NAMES,
+  glimmerts: DOTTED_NAMES,
+  shell: DOTTED_NAMES,
+  clojure: { suffixes: ["_test"], alone: true },
+  powershell: { suffixes: [".Tests", ".tests"], alone: true },
+  solidity: { suffixes: [".t"], camel: ["Test"], alone: true },
+  scala: { camel: ["Specification", "Suite", "Spec", "Tests", "Test"] },
+  haskell: { camel: ["Spec", "Tests", "Test"] },
+  purescript: { camel: ["Spec", "Tests", "Test"] },
+  groovy: { camel: ["Spec", "Specification", "Tests", "Test"] },
+  // Qt's own tests are `tst_parser.cpp`.
+  cpp: { ...ANY_NAMES, prefixes: ["tst_", "Test", ...ANY_NAMES.prefixes], suffixes: ["_unittest", "_unittests", ...ANY_NAMES.suffixes] },
+  swift: SPEC_NAMES,
+  objectivec: SPEC_NAMES,
+  objectivecpp: SPEC_NAMES,
+  // nimble runs each file in `tests` whose name starts so.
+  nim: { ...ANY_NAMES, prefixes: [...ANY_NAMES.prefixes, "t"] },
+  // Salesforce keeps every class in one directory, and OPA a policy's tests beside it.
+  apex: { suffixes: ["_Test", "_Tests"], camel: ["Tests", "Test"], alone: true },
+  rego: { suffixes: ["_test"], alone: true },
+  vhdl: BENCH_NAMES,
+  verilog: BENCH_NAMES,
+  systemverilog: BENCH_NAMES,
+};
+const LEXICAL = hostedBy("lexical");
+assertKeyed("LEXICAL_TEST_NAMES", LEXICAL_TEST_NAMES, [], LEXICAL);
+for (const id of LEXICAL) FAMILY_TEST_NAMES[id] = LEXICAL_TEST_NAMES[id] ?? ANY_NAMES;
+
+// An extension only a runner reads: every file wearing it is a test.
+const TEST_EXTS = { perl: /\.t$/, raku: /\.rakutest$/, shell: /\.bats$/ };
+assertKeyed("TEST_EXTS", TEST_EXTS, [], LEXICAL);
+
+// Built together and tested from one another, and a `.h` never says which of them it is written in.
+const C_FAMILY = [...idSet("C_FAMILY", ["c", "cpp", "objectivec", "objectivecpp"])];
+
+/** The families whose files a test of this one can answer: its own, every one of C's, or every one that compiles to Lua. */
+export const answersFor = (family) => [C_FAMILY, LUA_FAMILY].find((together) => together.includes(family)) ?? [family];
+
+// Where a test is written in another language than what it tests, beside those that name the definitions they call.
+// Cmdlets are C# tested from Pester, and Hardhat's contracts are tested from JavaScript.
+const TESTED_FROM = { csharp: ["powershell", "fsharp"], solidity: ["js"] };
+assertKeyed("TESTED_FROM", TESTED_FROM, [], [...hostedBy("tree-sitter"), ...LEXICAL]);
+
+/**
+ * Whether a test in this language can be about files of a family it is never matched to. Asked where either is read
+ * as text: a Kotlin test of a Java class is none of its namesakes, and Java's count stays what it was.
+ */
+export const testsUnmatched = (lang, family) =>
+  (LEXICAL.includes(lang) || LEXICAL.includes(family)) &&
+  !answersFor(familyOf(lang)).includes(family) &&
+  (reachesOf(lang).includes(family) || TESTED_FROM[family]?.includes(familyOf(lang)) === true);
+
+// Read, and never named by a test: a query or a schema, what a build or a deployment is told, and a grammar whose
+// parser is generated. Thirty migrations read `0 of 30 have a namesake test` over the source that has them.
+export const NAMED_BY_NO_TEST = idSet("NAMED_BY_NO_TEST", [
+  ...["sql", "plsql", "plpgsql", "cypher", "edgeql", "prql", "aidl", "capnproto", "smithy", "thrift", "typespec", "webidl"],
+  ...["dockerfile", "makefile", "cmake", "meson", "just", "bitbake", "linkerscript", "hcl", "bicep", "nix", "jsonnet", "dhall", "cue"],
+  ...["antlr", "lex", "ragel", "yacc"],
+]);
+
+/** What a build is told in a language that also holds source: sbt's own is Scala, LuaRocks' is Lua. */
+export const isBuildFile = (rel) => /\.(?:sbt|rockspec|nimble|gradle|gradle\.kts)$/.test(rel);
+
+/** A file that declares what the one beside it defines. No runner collects one: `tests/test_util.h` is what the tests there include. */
+export const isInterface = (rel) => /\.(?:h|hh|hpp|hxx|mli|fsi|ads|pxd)$/.test(rel);
+
 // Every language tree-sitter reads, each a family of one: a family left out is read by the JavaScript rule.
-assertKeyed("FAMILY_TEST_NAMES", FAMILY_TEST_NAMES, hostedBy("tree-sitter"));
+assertKeyed("FAMILY_TEST_NAMES", FAMILY_TEST_NAMES, [...hostedBy("tree-sitter"), ...LEXICAL]);
 
 // A suffix holding a lower-case letter starts a word with its own capital.
 const endsAWord = (before, suffix) => before !== "" && (/\p{Ll}/u.test(suffix) || /[\p{Ll}\d]$/u.test(before));
+
+// A prefix that is a word of its own ends before the next one's capital: `TestParser`, and not `Testing`.
+const startsAWord = (prefix, rest) => !/^\p{Lu}.*\p{L}$/u.test(prefix) || /^\p{Lu}/u.test(rest);
 
 /**
  * The stem a test file's name says it covers, or null where the name is not a
@@ -172,7 +271,7 @@ export function coveredStem(stem, family) {
   const names = FAMILY_TEST_NAMES[family];
   if (!names) return null;
   for (const prefix of names.prefixes ?? []) {
-    if (stem.length > prefix.length && stem.startsWith(prefix)) return stem.slice(prefix.length);
+    if (stem.length > prefix.length && stem.startsWith(prefix) && startsAWord(prefix, stem.slice(prefix.length))) return stem.slice(prefix.length);
   }
   for (const suffix of names.suffixes ?? []) {
     if (stem.length > suffix.length && stem.endsWith(suffix)) return stem.slice(0, -suffix.length);
@@ -183,8 +282,22 @@ export function coveredStem(stem, family) {
   return null;
 }
 
+// The names a build gives the test half where nothing below says otherwise.
+const ANY_TREES = { test: /^(?:Tests?|[A-Za-z0-9]+Tests|unit_?tests?|testsuite)$/ };
+
+// Google's C++ keeps `re2/testing` beside the code it tests.
+const C_TREES = { test: new RegExp(`${ANY_TREES.test.source}|^testing$`) };
+
+// A .NET test project carries the name of the project it covers and a dotted word more, `Serilog.Tests` beside `Serilog`.
+const NET_PROJECT = /\.[A-Za-z]*Tests?$/;
+const NET_TREES = { test: new RegExp(`${ANY_TREES.test.source}|${NET_PROJECT.source}`) };
+
+// Xcode names a test target for the app, `AppTests` beside `App`, and SwiftPM keeps its own in `Tests`.
+const XCODE_TREES = { test: /Tests?$/, source: /^Sources$/ };
+
 // A Gradle source set, `commonTest` beside `commonMain` and the `testFixtures` its tests share, and the directory Maven and Gradle root a package at.
-const JVM_TREES = { test: /^(?:[a-z][A-Za-z]*Test|testFixtures)$/, source: /^[a-z][A-Za-z]*Main$/, packagesUnder: new Set(["java", "kotlin"]) };
+// What is under `src/main` ships, whatever its package is called: nextflow keeps three plugin specifications in `nextflow/plugin/spec` there.
+const JVM_TREES = { test: /^(?:[a-z][A-Za-z]*Test|testFixtures)$/, source: /^[a-z][A-Za-z]*Main$/, packagesUnder: new Set(["java", "kotlin"]), ships: /(?:^|\/)src\/main(?:\/.*)?$/ };
 
 /**
  * What a family calls the two halves of its own split, beside the names every
@@ -192,7 +305,8 @@ const JVM_TREES = { test: /^(?:[a-z][A-Za-z]*Test|testFixtures)$/, source: /^[a-
  * segment either matches drops out of a mirror, and a suffix is cut off it.
  * `packagesUnder` names the directory a package path starts below: what
  * follows `src/main/java` is the same on both halves and in every module, so
- * a mirror compares that and nothing above it.
+ * a mirror compares that and nothing above it. `ships` marks the directory
+ * under which no name makes a test tree.
  *
  * Measured. okhttp and kotlinx.serialization keep 500 files under a
  * `<set>Test` directory, 402 of them holding cases. All 22 .NET test projects in three repositories are named for
@@ -205,15 +319,38 @@ const JVM_TREES = { test: /^(?:[a-z][A-Za-z]*Test|testFixtures)$/, source: /^[a-
  * `Component/Cache/Tests/Adapter` for `Component/Cache/Adapter`: 2,575 of its
  * files gain a test of their name by that word, and 15 lose one that another
  * component's test of the same class name had lent them.
+ *
+ * sbt names a directory of sources for the Scala it is built with,
+ * `src/main/scala-2.13+`: nine of circe's files gain a test of their name by
+ * it. A Groovy package can start right under `src/main`: 135 of the 215 files
+ * in nextflow's plugins gain a test of their name by that word. SwiftPM keeps
+ * `Tests/VaporTests` beside `Sources/Vapor`.
  */
 export const FAMILY_TREES = {
   java: JVM_TREES,
   kotlin: JVM_TREES,
-  csharp: { test: /\.[A-Za-z]*Tests?$/ },
+  csharp: { test: NET_PROJECT },
   php: { test: /^Tests?$/ },
+  scala: { ...JVM_TREES, packagesUnder: { has: (segment) => /^(?:java|scala(?:-\d.*)?)$/.test(segment) } },
+  groovy: { ...JVM_TREES, source: /^(?:main|[a-z][A-Za-z]*Main)$/, packagesUnder: new Set(["groovy", "java"]) },
+  swift: XCODE_TREES,
+  objectivec: XCODE_TREES,
+  objectivecpp: XCODE_TREES,
+  fsharp: NET_TREES,
+  visualbasicnet: NET_TREES,
+  c: C_TREES,
+  cpp: C_TREES,
+  perl: { test: /^x?t$/ },
 };
 
-assertKeyed("FAMILY_TREES", FAMILY_TREES, [], hostedBy("tree-sitter"));
+for (const id of LEXICAL) FAMILY_TREES[id] ??= ANY_TREES;
+
+assertKeyed("FAMILY_TREES", FAMILY_TREES, [], [...hostedBy("tree-sitter"), ...LEXICAL]);
+
+// What a family's collector asks of a test file's name and its directories of tests carry too, before the name of the
+// directory they cover: fastapi's `test_tutorial/test_request_files` for `docs_src/request_files`.
+const TEST_DIR_PREFIX = { python: /^test_(?=.)/ };
+assertKeyed("TEST_DIR_PREFIX", TEST_DIR_PREFIX, [], hostedBy("tree-sitter"));
 
 /**
  * A directory with the words for its tree dropped: the ones every family
@@ -230,7 +367,7 @@ export const withoutTree = (dir, family) => {
   for (const seg of dir.split("/")) {
     if (own?.packagesUnder?.has(seg)) kept = [];
     if (TREE.has(seg) || own?.source?.test(seg) || own?.packagesUnder?.has(seg)) continue;
-    const cut = own ? seg.replace(own.test, "") : seg;
+    const cut = seg.replace(own?.test ?? TEST_DIR_PREFIX[family] ?? "", "");
     // A package is one dotted directory in one tree and a directory per name in the next.
     if (own?.packagesUnder) kept.push(...cut.split(".").filter(Boolean));
     else if (cut !== "") kept.push(cut);
@@ -253,8 +390,10 @@ export const isTestTree = (segment, family = null) =>
  */
 export function namesATest(rel, family) {
   const names = FAMILY_TEST_NAMES[family];
-  if (!names || coveredStem(stemOf(rel), family) === null) return false;
-  return names.alone === true || rel.split("/").slice(0, -1).some((segment) => isTestTree(segment, family));
+  if (TEST_EXTS[family]?.test(rel)) return true;
+  const stem = stemOf(rel);
+  if (!names || isInterface(rel) || coveredStem(stem, family) === null || names.collects?.test(rel) === false) return false;
+  return names.alone === true || names.alone?.test(stem) === true || underTestTree(dirOf(rel), family);
 }
 
 /**
@@ -279,8 +418,10 @@ export function namesATest(rel, family) {
  * Asked of a root by the roster, and of a file's directory by the Ruby name
  * rule in `namesATestFile`.
  */
-export const underTestTree = (dir, family = null) =>
-  dir !== "" && dir.split("/").some((seg) => isTestTree(seg, family));
+export const underTestTree = (dir, family = null) => {
+  const asked = FAMILY_TREES[family]?.ships ? dir.replace(FAMILY_TREES[family].ships, "") : dir;
+  return asked !== "" && asked.split("/").some((seg) => isTestTree(seg, family));
+};
 
 /**
  * Whether a path's name says it is a test file: its family's own name where it
@@ -320,12 +461,13 @@ export const PACKAGE_SHELL = { python: "src" };
 /**
  * The file that is its own directory under another name, per family, so a
  * test is written for the directory: Python's `flask/json/__init__.py` is the
- * module `flask.json`, and `tests/test_json.py` is its test.
+ * module `flask.json`, and `tests/test_json.py` is its test. JavaScript's
+ * `examples/auth/index.js` is what `require("../../examples/auth")` loads.
  */
-export const PACKAGE_FILE = { python: "__init__" };
+export const PACKAGE_FILE = { python: "__init__", js: "index" };
 
 assertKeyed("PACKAGE_SHELL", PACKAGE_SHELL, [], hostedBy("tree-sitter"));
-assertKeyed("PACKAGE_FILE", PACKAGE_FILE, [], hostedBy("tree-sitter"));
+assertKeyed("PACKAGE_FILE", PACKAGE_FILE, [], ["js", ...hostedBy("tree-sitter")]);
 
 /**
  * The families whose test tree files a test by feature below its top level, so
@@ -336,21 +478,62 @@ assertKeyed("PACKAGE_FILE", PACKAGE_FILE, [], hostedBy("tree-sitter"));
  * of OpenTelemetry spans, and at any depth it answered `fastapi/exceptions.py`:
  * 3 of the 6 files credited under `fastapi` were credited to another feature.
  */
-export const FEATURE_TREES = new Set(["python"]);
+export const FEATURE_TREES = idSet("FEATURE_TREES", ["python"], hostedBy("tree-sitter"));
 
 const below = (dir, above) => {
-  const segments = dir === "" ? [] : dir.split("/");
-  return above.every((segment, i) => segments[i] === segment) ? segments.slice(above.length) : null;
+  if (dir === above) return [];
+  if (above === "") return dir.split("/");
+  return dir.startsWith(`${above}/`) ? dir.slice(above.length + 1).split("/") : null;
+};
+
+// The directories of one project that `takes` accepts by their path below it. The project is kept beside the predicate,
+// so a caller holding thousands of sources asks only those under it.
+const within = (segments, takes) => {
+  const project = segments.join("/");
+  const inProject = (dir) => {
+    const own = below(dir, project);
+    return own !== null && takes(own, dir);
+  };
+  return Object.assign(inProject, { project });
 };
 
 const jvmPairing = (family) => (segments) => {
   const at = segments.findIndex((segment, i) => JVM_TREES.test.test(segment) || (segment === "test" && segments[i - 1] === "src"));
   if (at === -1) return null;
-  return (dir) => {
-    const own = below(dir, segments.slice(0, at));
-    return own !== null && own.length > 0 && !isTestTree(own[0], family);
-  };
+  return within(segments.slice(0, at), (own) => own.length > 0 && !isTestTree(own[0], family));
 };
+
+const netPairing = (segments) => {
+  const project = segments.find((segment) => NET_PROJECT.test(segment));
+  if (project === undefined) return null;
+  const covered = project.replace(NET_PROJECT, "");
+  return (dir) => dir.split("/").includes(covered);
+};
+
+const besidePairing = (family) => (segments) => {
+  const at = segments.findIndex((segment) => isTestTree(segment, family));
+  if (at === -1) return null;
+  return within(segments.slice(0, at), (own, dir) => !underTestTree(dir, family));
+};
+
+// What a pairing asks of the whole list of source directories, read off the list once and not once a test.
+const onceOf = (read) => {
+  const held = new WeakMap();
+  return (sourceDirs) => held.get(sourceDirs) ?? held.set(sourceDirs, new Set(sourceDirs.flatMap(read))).get(sourceDirs);
+};
+const segmentsIn = onceOf((dir) => dir.split("/"));
+
+const xcodePairing = (family) => (segments, covered, sourceDirs) => {
+  const target = segments.find((segment) => /\wTests$/.test(segment))?.slice(0, -"Tests".length);
+  return segmentsIn(sourceDirs).has(target) ? (dir) => dir.split("/").includes(target) : besidePairing(family)(segments);
+};
+
+const PHP_SOURCE = new Set(["src", "app"]);
+// Each project's directory with every name a source directory below its `src` or `app` holds.
+const phpNames = onceOf((dir) => {
+  const segments = dir.split("/");
+  return segments.flatMap((segment, i) => (PHP_SOURCE.has(segment) ? segments.slice(i).map((name) => `${segments.slice(0, i).join("/")}\u0000${name}`) : []));
+});
 
 /**
  * Per family, the source directories a test directory is paired with by the
@@ -362,7 +545,7 @@ const jvmPairing = (family) => (segments) => {
  * `tutorial/src/flaskr/api`. flask's `examples` read 0 of 12 with three such
  * pairs in it.
  *
- * The other four pair a whole project, at any depth: a .NET test project with
+ * The others pair a whole project, at any depth: a .NET test project with
  * the project its name carries, `Serilog.Tests` with `Serilog`; a Maven or
  * Gradle `src/test`, or a `<set>Test` source set, with what sits beside it;
  * a PHP `tests` with the `src` or `app` beside it. A `test` directory under no
@@ -374,44 +557,47 @@ const jvmPairing = (family) => (segments) => {
  * `Cache/SessionStore.php`. Of the 61 Laravel credits that cross a component
  * 10 are so named, 7 of them wrong. Only where a source directory of the
  * paired tree carries the name: `tests/Unit` mirrors none.
+ *
+ * Xcode's `KingfisherTests` answers the directory named for the target it
+ * tests. Every other language read as text has a test tree paired with all
+ * that is no test beside it, since few of their tools ask for a mirror:
+ * `src/test/ERC20.t.sol` for `src/tokens/ERC20.sol`, `spec/unit/fun_spec.lua`
+ * for `src/luarocks/fun.lua`. The stem then has to name one source there, or
+ * one of several has to sit at the test's own path. Of 787 pairs made on the
+ * stem alone in 59 repositories, 33 are of a test whose text holds neither the
+ * stem nor a name its source defines, and 16 of those are kong's migrations,
+ * each tested by the spec of its own number.
  */
 const PAIRINGS = {
-  csharp: (segments) => {
-    const project = segments.find((segment) => FAMILY_TREES.csharp.test.test(segment));
-    if (project === undefined) return null;
-    const covered = project.replace(FAMILY_TREES.csharp.test, "");
-    return (dir) => dir.split("/").includes(covered);
-  },
+  csharp: netPairing,
   java: jvmPairing("java"),
   kotlin: jvmPairing("kotlin"),
   php: (segments, covered, sourceDirs) => {
     const at = segments.indexOf("tests");
     if (at === -1) return null;
-    const inTree = (dir, under = null) => {
-      const source = below(dir, segments.slice(0, at));
-      return source !== null && (source[0] === "src" || source[0] === "app") && (under === null || source.includes(under));
-    };
+    const project = segments.slice(0, at);
     const own = segments.at(-1);
     const named = covered.startsWith(own) && /^(?:\p{Lu}|$)/u.test(covered.slice(own.length));
-    const held = named && sourceDirs.some((dir) => inTree(dir, own)) ? own : null;
-    return (dir) => inTree(dir, held);
+    const held = named && phpNames(sourceDirs).has(`${project.join("/")}\u0000${own}`);
+    return within(project, (source) => PHP_SOURCE.has(source[0]) && (!held || source.includes(own)));
   },
   python: (segments) => {
     const at = segments.findIndex((segment) => TEST_ROOTS.has(segment));
     if (at === -1) return null;
     const rest = segments.slice(at + 1).join("/");
-    return (dir) => {
-      const own = below(dir, segments.slice(0, at));
-      if (own === null) return false;
+    return within(segments.slice(0, at), (own) => {
       const packaged = own[0] === PACKAGE_SHELL.python ? own.slice(1) : own;
       return packaged.length > 0 && packaged.slice(1).join("/") === rest;
-    };
+    });
   },
 };
+for (const id of ["swift", "objectivec", "objectivecpp"]) PAIRINGS[id] = xcodePairing(id);
+for (const id of ["fsharp", "visualbasicnet"]) PAIRINGS[id] = (segments) => netPairing(segments) ?? besidePairing(id)(segments);
+for (const id of LEXICAL) PAIRINGS[id] ??= besidePairing(id);
 
-assertKeyed("PAIRINGS", PAIRINGS, [], hostedBy("tree-sitter"));
+assertKeyed("PAIRINGS", PAIRINGS, [], [...hostedBy("tree-sitter"), ...LEXICAL]);
 
-/** `covered` is the stem the test's name says it covers and `sourceDirs` the family's source directories, which only PHP's pairing reads. */
+/** `covered` is the stem the test's name says it covers and `sourceDirs` the family's source directories, which PHP's pairing and Swift's read. */
 export const pairedWith = (testDir, family, covered = "", sourceDirs = []) =>
   PAIRINGS[family]?.(testDir.split("/"), covered, sourceDirs) ?? null;
 
@@ -422,15 +608,16 @@ const inItsProject = (testDir, family) => pairedWith(testDir, family) !== null;
  * test's directory shows it sits there. `go test` builds a `_test.go` with the
  * package of its directory and with no other, so a Go test is there wherever it
  * is. Maven and Gradle compile a module's tests from its own `src/test` or
- * `<set>Test`, and a .NET test is compiled by the test project it sits in,
- * which are the pairings above.
+ * `<set>Test`, a .NET test is compiled by the test project it sits in, and a
+ * Swift one by its test target, which are the pairings above.
  *
  * Python and PHP are absent: pytest and PHPUnit collect from wherever they are
  * pointed, so a place there is a choice a repository makes. Rust names no test.
  */
-const FIXED_PLACE = { go: () => true, java: inItsProject, kotlin: inItsProject, csharp: inItsProject };
+const FIXED_PLACE = { go: () => true };
+for (const id of ["java", "kotlin", "csharp", "fsharp", "visualbasicnet", "swift", "objectivec", "objectivecpp"]) FIXED_PLACE[id] = inItsProject;
 
-assertKeyed("FIXED_PLACE", FIXED_PLACE, [], hostedBy("tree-sitter"));
+assertKeyed("FIXED_PLACE", FIXED_PLACE, [], [...hostedBy("tree-sitter"), ...LEXICAL]);
 
 /** Whether a test in `testDir` sits where its family's tool reads it from, with nowhere else it could go. */
 export const sitsWhereItsToolReads = (testDir, family) => FIXED_PLACE[family]?.(testDir, family) === true;
@@ -478,6 +665,8 @@ export function isTestFile({ rel, lang, facets }, mirrored = null) {
   // by nothing written for another: no dotted form, no `__tests__`.
   const family = familyOf(lang);
   const named = namesATestFile(rel, family, { parseAsked: true });
+  // Cases written in a file belong to the code beside them, and under a test tree there is none: Zig's `tests/lsp.zig`.
+  if (facets?.inlineTests === true && LEXICAL.includes(family) && underTestTree(dirOf(rel), family)) return true;
   if (named || FAMILY_TEST_NAMES[family]) return named || mirrored?.has(rel) === true;
   const dir = dirOf(rel);
   // Past its name, a read file is a test by its address only where nothing in

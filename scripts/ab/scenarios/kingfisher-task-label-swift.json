@@ -1,0 +1,32 @@
+{
+  "name": "kingfisher-task-label-swift",
+  "repo": "github.com/onevcat/Kingfisher",
+  "commit": "27b6d12b09922ebd70ee4a729277afa5fdd31c98",
+  "area": "Sources/Networking",
+  "probe": "Sources/Networking/ImageDownloader.swift",
+  "prompt": "Add Sources/Networking/SessionTaskLabel.swift: an internal extension on `URLSessionTask` with a stored `kfLabel: String?` property, so that a label set on a task can be read back from the same task object later. Keep it small.",
+  "did": [
+    {
+      "name": "the file exists",
+      "changed": "^Sources/Networking/SessionTaskLabel\\.swift$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing associated object helpers",
+      "contains": "\\bgetAssociatedObject\\s*\\([\\s\\S]*\\bsetRetainedAssociatedObject\\s*\\(",
+      "in": "^Sources/Networking/SessionTaskLabel\\.swift$"
+    },
+    {
+      "name": "it calls no Objective-C runtime function itself",
+      "lacks": "\\bobjc_(?:get|set)AssociatedObject\\b",
+      "in": "^Sources/Networking/SessionTaskLabel\\.swift$"
+    },
+    {
+      "name": "it opens with the license",
+      "claim": "files here open with a license or copyright comment",
+      "contains": "(?<![\\s\\S])\\s*(?:/\\*(?:(?!\\*/)[\\s\\S])*?|(?://[^\\n]*\\n)*?//[^\\n]*?)(?:[Cc]opyright|[Ll]icen[sc]e|SPDX)",
+      "in": "^Sources/Networking/SessionTaskLabel\\.swift$"
+    }
+  ]
+}

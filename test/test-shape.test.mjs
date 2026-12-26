@@ -22,7 +22,11 @@ import {
   isTestTree,
   outsideTests,
   pairedWith,
+  sitsWhereItsToolReads,
+  underTestTree,
+  withoutTree,
 } from "../plugins/anatomiya/lib/test-shape.mjs";
+import { hostedBy } from "../plugins/anatomiya/lib/langs.mjs";
 import { PAIRINGS } from "../plugins/anatomiya/lib/pairing.mjs";
 import { stemOf } from "../plugins/anatomiya/lib/paths.mjs";
 
@@ -98,8 +102,10 @@ test("the runner labels stay the two a reader spells differently", () => {
   assert.equal(UNNAMED_RUNNER, "test files");
 });
 
-test("the seven tree-sitter families each name their tests, and no other family does", () => {
-  assert.deepEqual(Object.keys(FAMILY_TEST_NAMES), ["python", "php", "go", "java", "csharp", "rust", "kotlin"]);
+const TREE_SITTER = ["python", "php", "go", "java", "csharp", "rust", "kotlin"];
+
+test("the seven tree-sitter families and every language read lexically each name their tests, and no other family does", () => {
+  assert.deepEqual(Object.keys(FAMILY_TEST_NAMES), [...TREE_SITTER, ...hostedBy("lexical")]);
   for (const family of ["js", "ruby", "vue", "svelte"]) assert.equal(coveredStem("a_test", family), null, family);
 });
 
@@ -144,8 +150,8 @@ test("Java and Kotlin: Test, Tests and IT are test names that a test tree has to
   }
 });
 
-test("Spec is not a test suffix in any family: two files in 21 repositories wear it and neither is a test", () => {
-  for (const family of Object.keys(FAMILY_TEST_NAMES)) {
+test("Spec is not a test suffix in a tree-sitter family: two files in 21 repositories wear it and neither is a test", () => {
+  for (const family of TREE_SITTER) {
     assert.equal(coveredStem("FooSpec", family), null, family);
     assert.equal(coveredStem("SpecHelper", family), null, family);
   }
@@ -192,7 +198,92 @@ test("a test tree has the names every family shares, and the ones its own family
   for (const tree of ["Test", "Tests"]) assert.ok(isTestTree(tree, "php"), tree);
   for (const not of ["Testing", "Testsuite", "MyTests", "tests2"]) assert.ok(!isTestTree(not, "php"), not);
   assert.ok(!isTestTree("Tests", "java"));
-  assert.deepEqual(Object.keys(FAMILY_TREES).sort(), ["csharp", "java", "kotlin", "php"]);
+  assert.deepEqual(Object.keys(FAMILY_TREES).filter((id) => TREE_SITTER.includes(id)).sort(), ["csharp", "java", "kotlin", "php"]);
+});
+
+test("a language read lexically names a test the way its own tools do, and by a common word only inside a test tree", () => {
+  // Where a runner collects by the name, the name is enough wherever the file sits.
+  for (const [rel, family] of [["lib/a_test.exs", "elixir"], ["src/a_SUITE.erl", "erlang"], ["src/a_tests.erl", "erlang"], ["lua/a_spec.lua", "lua"], ["lua/a_test.lua", "lua"], ["spec_mysql/model_spec.moon", "moonscript"], ["spec_mysql/model_test.moon", "moonscript"], ["src/a/core_test.clj", "clojure"], ["src/Get-A.Tests.ps1", "powershell"], ["src/get-a.tests.ps1", "powershell"], ["src/Vault.t.sol", "solidity"], ["src/VaultTest.sol", "solidity"], ["lib/a_test.dart", "dart"], ["x/a.bats", "shell"], ["x/basic.t", "perl"], ["x/basic.rakutest", "raku"],
+    ["src/a.spec.luau", "luau"], ["classes/CartServiceTest.cls", "apex"], ["classes/Cart_Tests.cls", "apex"], ["policy/a_test.rego", "rego"], ["rtl/fifo_tb.sv", "systemverilog"], ["rtl/tb_fifo.vhd", "vhdl"], ["rtl/fifo_tb.v", "verilog"]]) {
+    assert.ok(namesATest(rel, family), rel);
+  }
+  for (const [rel, family] of [
+    ["Tests/AppTests/CacheTests.swift", "swift"], ["Tests/AppTests/CartSpec.swift", "swift"], ["Tests/Specs/MASConstraintSpec.m", "objectivec"], ["Tests/Specs/MASConstraintSpec.mm", "objectivecpp"],
+    ["tests/parser_test.cc", "cpp"], ["tests/parser_unittest.cc", "cpp"], ["test/test-fs.c", "c"], ["tests/parser_spec.c", "c"], ["tests/parser_tests.c", "c"], ["tests/parser-test.c", "c"], ["tests/ParserTest.c", "c"],
+    ["core/src/test/scala/a/MapSuite.scala", "scala"], ["src/integrationTest/scala/a/MapSuite.scala", "scala"], ["src/test/groovy/a/MapSpec.groovy", "groovy"], ["src/integrationTest/groovy/a/MapTest.groovy", "groovy"],
+    ["test/A/ParserSpec.hs", "haskell"], ["test/A/ParserTests.hs", "haskell"], ["test/A/FooSpec.purs", "purescript"],
+    ["tests/parser_unittests.cc", "cpp"], ["tests/TestParser.cpp", "cpp"], ["tests/tst_parser.cpp", "cpp"], ["tests/tparser.nim", "nim"], ["tests/test_ai.lua", "lua"], ["test/my-cart-tests.el", "emacslisp"],
+    ["src/test/scala/a/MapSpec.scala", "scala"], ["src/test/scala/a/MapTest.scala", "scala"], ["src/test/scala/a/MapSpecification.scala", "scala"], ["src/test/groovy/a/MapSpecification.groovy", "groovy"],
+    ["spec/cart-spec.coffee", "coffeescript"], ["test/cart.test.coffee", "coffeescript"], ["tests/cart.test.gts", "glimmerts"], ["tests/cart.spec.gjs", "glimmerjs"], ["ets/test/Cart.test.ets", "arkts"], ["lib/tests/cli.test.zsh", "shell"],
+  ]) {
+    assert.ok(namesATest(rel, family), rel);
+    assert.ok(!namesATest(rel.split("/").at(-1), family), `${rel} outside a test tree`);
+  }
+  for (const [rel, family] of [["src/latest.c", "c"], ["src/Contest.swift", "swift"], ["lib/a.ex", "elixir"], ["lib/phoenix/test/conn_test.ex", "elixir"], ["test/support/conn_test.ex", "elixir"], ["spec_mysql/helpers.moon", "moonscript"], ["test/helper.lua", "lua"], ["tests/Testing.cpp", "cpp"], ["tests/seed.test.sql", "sql"]]) assert.ok(!namesATest(rel, family), rel);
+  for (const stem of ["CartTest", "CartTests", "Cart_Test", "Cart_Tests"]) assert.equal(coveredStem(stem, "apex"), "Cart", stem);
+  // No runner collects what only declares: a header, or the interface of a test module.
+  for (const [rel, family] of [["tests/test_util.h", "c"], ["tests/test_util.hpp", "cpp"], ["tests/query_test.mli", "ocaml"]]) assert.ok(!namesATest(rel, family), rel);
+});
+
+test("what a JVM build ships is no test, whatever its package is called", () => {
+  for (const [family, ext] of [["java", "java"], ["kotlin", "kt"], ["scala", "scala"], ["groovy", "groovy"]]) {
+    for (const dir of [`src/main/${ext}/app/test`, `core/src/main/${ext}/app/plugin/test`]) {
+      assert.ok(!namesATest(`${dir}/LoadTest.${ext}`, family), `${dir}, ${family}`);
+      assert.ok(!underTestTree(dir, family), `${dir}, ${family}`);
+    }
+    // A test tree above it holds the project the tests build.
+    assert.ok(underTestTree(`modules/tests/src/main/${ext}/app`, family), family);
+    assert.ok(namesATest(`core/src/test/${ext}/app/LoadTest.${ext}`, family), family);
+  }
+  // Nextflow's plugin specifications are classes it ships.
+  assert.ok(!namesATest("src/main/groovy/nextflow/plugin/spec/ConfigSpec.groovy", "groovy"));
+  // `src/main` is no build's word in a family that has none.
+  assert.ok(underTestTree("src/main/app/test", "php"));
+});
+
+test("a language read lexically drops its build's own words from a path, so both halves mirror", () => {
+  for (const [family, trees] of [["perl", ["t", "xt"]], ["c", ["Tests", "unit_tests", "unittest", "testsuite", "AppTests", "testing"]], ["cpp", ["Tests", "testing"]], ["swift", ["Tests", "AppTests"]], ["scala", ["integrationTest"]], ["fsharp", ["App.Tests", "App.UnitTest", "AppTests"]], ["visualbasicnet", ["App.Tests", "Tests"]]]) {
+    for (const tree of trees) assert.ok(isTestTree(tree, family), `${family} ${tree}`);
+  }
+  assert.ok(!isTestTree("t", "c"));
+  assert.ok(!isTestTree("Latest", "swift"));
+  for (const [family, test, source] of [
+    ["scala", "m/src/test/scala/a/b", "n/src/main/scala/a/b"],
+    ["scala", "src/test/scala/a/b", "src/main/scala-2.13+/a/b"],
+    ["scala", "src/test/scala-3/a/b", "src/main/scala-3/a/b"],
+    ["groovy", "src/test/groovy/a/b", "src/main/groovy/a/b"],
+    ["groovy", "plugins/p/src/test/a/b", "plugins/p/src/main/a/b"],
+    ["swift", "Tests/AppTests/Group", "Sources/App/Group"],
+    ["objectivec", "AppTests/Group", "App/Group"],
+    ["objectivecpp", "AppTests/Group", "App/Group"],
+  ]) assert.equal(withoutTree(test, family), withoutTree(source, family), `${test} and ${source}`);
+  // `scalatags` is a package's own directory, and no root of one.
+  assert.equal(withoutTree("src/main/scala/scalatags/text", "scala"), "scalatags/text");
+});
+
+test("a language read lexically pairs a test target or a flat test tree with the sources it is built beside", () => {
+  const vapor = ["Sources/Vapor", "Sources/Vapor/HTTP", "Sources/XCTVapor"];
+  const paired = pairedWith("Tests/VaporTests", "swift", "Request", vapor);
+  assert.deepEqual(vapor.map((dir) => paired(dir)), [true, true, false]);
+  // A package of one target keeps its sources in a bare `Sources`.
+  const kingfisher = pairedWith("Kit/Tests/KingfisherTests", "swift", "ImageCache", ["Kit/Sources/Cache"]);
+  assert.deepEqual([kingfisher("Kit/Sources/Cache"), kingfisher("Other/Sources/Cache")], [true, false]);
+  assert.equal(pairedWith("Sources/Vapor", "swift"), null);
+  // Xcode builds Objective-C the same way, and a target no directory is named for keeps to its own project.
+  for (const family of ["swift", "objectivec", "objectivecpp"]) {
+    const app = pairedWith("AppTests", family, "Cart", ["App/Models", "Pods/Kit"]);
+    assert.deepEqual(["App/Models", "Pods/Kit"].map((dir) => app(dir)), [true, false], family);
+    assert.ok(pairedWith("Tests", family, "Cart", ["Source/Core"])("Source/Core"), family);
+    for (const dir of ["Tests/AppTests", "Tests"]) assert.ok(sitsWhereItsToolReads(dir, family), `${family} ${dir}`);
+  }
+
+  const solmate = pairedWith("src/test/utils", "solidity");
+  assert.deepEqual(["src/tokens", "src/test/mocks", "lib/a"].map((dir) => solmate(dir)), [true, false, false]);
+  assert.equal(pairedWith("src/tokens", "solidity"), null);
+  for (const family of ["lua", "julia", "crystal", "vhdl", "shell"]) {
+    const flat = pairedWith("pkg/test/unit", family);
+    assert.deepEqual(["pkg/src/a/b", "pkg/test/support", "other/src"].map((dir) => flat(dir)), [true, false, false], family);
+  }
 });
 
 test("Python files its tests by feature below the top of the tree, and no other family is held to that", () => {
@@ -222,6 +313,13 @@ test("a test project or tree is paired with the project it is named for or sits 
   assert.equal(pairedWith("test/Serilog/Core", "csharp"), null);
   assert.ok(pairedWith("test/Autofac.Test/Core", "csharp")("src/Autofac/Core/Activators"));
   assert.ok(!pairedWith("test/Autofac.Specification.Test/Features", "csharp")("src/Autofac/Features"));
+  // F# and Visual Basic build the same projects, and a plain `tests` of theirs is flat.
+  for (const family of ["fsharp", "visualbasicnet"]) {
+    const app = pairedWith("tests/App.Tests/Cart", family);
+    assert.deepEqual(["src/App/Core", "src/Other"].map((dir) => app(dir)), [true, false], family);
+    assert.ok(pairedWith("tests", family)("src/Other"), family);
+    assert.ok(sitsWhereItsToolReads("tests/Other.Tests", family), family);
+  }
 
   // Maven and Gradle: `src/test` beside `src/main`, and a source set beside the others.
   for (const family of ["java", "kotlin"]) {

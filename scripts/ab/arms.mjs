@@ -13,13 +13,14 @@
  * getting that wrong is the whole experiment: a stale copy of the rules
  * directory left in B measures nothing, twice.
  */
-import { copyFileSync, mkdtempSync, mkdirSync, readdirSync, rmSync, cpSync, existsSync, unlinkSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdtempSync, mkdirSync, readdirSync, rmSync, cpSync, existsSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
+import { resolveInside } from "../../plugins/anatomiya/lib/contained.mjs";
 import { isMapName, resolveRulesDir, RULES_DIR, SETTINGS_PATH, STORE_DIR } from "../../plugins/anatomiya/lib/rules.mjs";
 import { isFileAt } from "../../plugins/anatomiya/lib/store.mjs";
 
@@ -102,11 +103,14 @@ export function dropSettings(arm) {
  * to N-1 wrote: one that found its target already there wrote nothing and was
  * dropped, and one that rewrote it had read an earlier trial's answer first.
  *
+ * With `line`, arm A holds that line in its instructions file and no map: what
+ * one sentence does alone is a second thing to measure the plugin against.
+ *
  * A failure part way through removes what it made before it throws. Nothing is
  * registered in the repository under measurement, so the directory is all
  * there is to remove.
  */
-export async function buildArms(repo, sha, { workdir = tmpdir(), name = basename(resolve(repo)) } = {}) {
+export async function buildArms(repo, sha, { workdir = tmpdir(), name = basename(resolve(repo)), line = null } = {}) {
   // Each arm sits alone, at the same leaf name: an agent with a shell sees its
   // working directory, and "no-map" beside "with-map" told it which arm it was
   // in and where the other arm's map lay.
@@ -117,7 +121,7 @@ export async function buildArms(repo, sha, { workdir = tmpdir(), name = basename
   for (let i = 0; i < 2; i++) bases.push(mkdtempSync(join(workdir, "ab-")));
   const a = join(bases[0], name);
   const b = join(bases[1], name);
-  const arms = [[a, "with-map"], [b, "no-map"]];
+  const arms = [[a, line === null ? "with-map" : "with-line"], [b, "no-map"]];
 
   const reset = async () => {
     for (const [path, name] of arms) {
@@ -130,7 +134,8 @@ export async function buildArms(repo, sha, { workdir = tmpdir(), name = basename
       // measures it, so a run that cannot remove them is not a run.
       if (settings.kept.length) throw new Error(`could not clear the ${name} arm's own settings: ${settings.kept.join(", ")}`);
     }
-    installMap(repo, a);
+    if (line === null) installMap(repo, a);
+    else addLine(a, line);
   };
 
   try {
@@ -155,6 +160,20 @@ export async function buildArms(repo, sha, { workdir = tmpdir(), name = basename
   }
   return { a, b, reset, dispose };
 }
+
+/** Add the line to the arm's instructions. Where those are a link out of the arm no reset takes the line back, and the file is somebody's own. */
+function addLine(arm, line) {
+  const at = resolveInside(arm, instructionsOf(arm));
+  if (at === null) throw new Error(`${instructionsOf(arm)} is a link out of the repository, so an arm cannot hold a line in it`);
+  appendFileSync(at, `\n${line}\n`);
+}
+
+/**
+ * The file a session in `arm` reads its instructions from. On 2.1.358 an
+ * AGENTS.md is read only where no CLAUDE.md stands beside it, so a new one
+ * would take the repository's own instructions away.
+ */
+export const instructionsOf = (arm) => ["CLAUDE.md", "AGENTS.md"].find((name) => existsSync(join(arm, name))) ?? "CLAUDE.md";
 
 /**
  * Copy a scanned map into arm A.
@@ -184,9 +203,10 @@ function installMap(source, arm) {
  * The probe: did the map actually attach in this arm?
  *
  * A `paths` rule attaches when the agent uses the Read tool on a matching file
- * or when an `@file` mention names it, and from 2.1.288 after a Write or Edit.
- * Not on grep, not on glob, not on `cat`, and before 2.1.288 not on an edit
- * with no prior read. An arm where it did not attach measured nothing, and the
+ * or when an `@file` mention names it, from 2.1.288 after a Write or Edit, and
+ * from 2.1.293 on a `cat`, `head` or `grep` of one file with no pipe. Not on a
+ * search of a directory, not on glob, and before 2.1.288 not on an edit with no
+ * prior read. An arm where it did not attach measured nothing, and the
  * only way to know is to ask.
  */
 export const PROBE = [

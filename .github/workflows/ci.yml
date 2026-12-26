@@ -131,8 +131,8 @@ jobs:
       # floor with the total clearing, and the largest module in the plugin's
       # `lib/` could have lost every covered line unnoticed. Each file in the
       # plugin's `lib/` is held to a floor of its own now, but for the one
-      # `scripts/coverage.mjs` names and says why, and the run states which
-      # file missed.
+      # and the four worker shells `scripts/coverage.mjs` names and says why,
+      # and the run states which file missed.
       - name: Measure and enforce
         shell: bash
         run: |
@@ -262,9 +262,9 @@ jobs:
             || { echo "::error::tree-sitter or one of its grammars did not load after a marketplace install"; exit 1; }
 
   # A unit suite that passes while the binary is broken is a familiar failure,
-  # so the binary runs against a real repository with real git history. Both
-  # platforms, because this is the step that spawns the parser pool and shells
-  # out to git for real.
+  # so the binary runs against a real repository with real git history. All
+  # three platforms, because this is the step that spawns the parser pool and
+  # shells out to git for real.
   smoke:
     name: smoke (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

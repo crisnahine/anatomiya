@@ -1,6 +1,7 @@
 import { walk, fromVisitor } from "./walk.mjs";
 import { walkRuby } from "./ruby-walk.mjs";
 import { walkTree } from "./tree-walk.mjs";
+import { walkLexical } from "./lexical-walk.mjs";
 import { engineOf } from "./langs.mjs";
 import { DIMENSIONS } from "./dimensions-base.mjs";
 import { EXTRA_DIMENSIONS } from "./dimensions-extra.mjs";
@@ -11,6 +12,7 @@ import { SEMANTIC_DIMENSIONS } from "./dimensions-semantic.mjs";
 import { NAMING_AST } from "./dimensions-naming.mjs";
 import { CAPABILITY_DIMENSIONS } from "./dimensions-capability.mjs";
 import { TREE_DIMENSIONS } from "./dimensions-tree.mjs";
+import { LEXICAL_DIMENSIONS } from "./dimensions-lexical.mjs";
 import { CAPABILITY_WORDS } from "./stems.mjs";
 // The framework field is held to the declared profiles, so a row naming a
 // framework nobody detects cannot ship as a slot that can only read zero (C8).
@@ -38,6 +40,10 @@ import { escapeRe } from "./paths.mjs";
  * and an explicit `null` where the other side is a defect. Absent is not a
  * third state. Writing `null` out is what makes the refusal a decision on the
  * page rather than a field nobody got to.
+ *
+ * `counterUnjudged` marks an inverse the area file states and `check` never
+ * holds a change to: it keeps a session from adding what the directory does
+ * without, where the one somebody added on purpose is no mistake.
  */
 
 // Every tree row, whichever file defines it: `registry.mjs` composes it with
@@ -52,6 +58,7 @@ export const ALL_DIMENSIONS = [
   ...NAMING_AST,
   ...CAPABILITY_DIMENSIONS,
   ...TREE_DIMENSIONS,
+  ...LEXICAL_DIMENSIONS,
 ];
 
 // A visitor row's `run` walks the tree alone, on its engine's walk, for the
@@ -59,7 +66,7 @@ export const ALL_DIMENSIONS = [
 // tree rows meet. Every row is asked its walk, one that brings a `run` of its
 // own too: it is handed one engine's trees like any other, and listing a
 // language of a second it loaded and crashed that engine's parser on each file.
-const WALKS = { oxc: walk, prism: walkRuby, "tree-sitter": walkTree };
+const WALKS = { oxc: walk, prism: walkRuby, "tree-sitter": walkTree, lexical: walkLexical };
 for (const d of ALL_DIMENSIONS) {
   const walkOf = walkFor(d);
   if (d.visitor) d.run = fromVisitor(d.visitor, walkOf);
@@ -346,6 +353,10 @@ export function assertDeclaredFields(rows) {
     if (d.learnedFromSource !== undefined && (d.learnedFromSource !== true || !d.learnedClasses)) {
       throw new Error(`dimension ${d.key} declares learnedFromSource without learning a class`);
     }
+    // The class each language's guide already fixes, which the row learns and never states.
+    if (d.usual !== undefined && (!d.learnedClasses || d.langs.some((lang) => !d.classes?.includes(d.usual[lang])) || Object.keys(d.usual).length !== d.langs.length)) {
+      throw new Error(`dimension ${d.key} declares a usual class it cannot learn, or not one for each language it asks`);
+    }
     if (d.splitBy !== undefined && (typeof d.splitBy !== "function" || !d.learnedClasses)) {
       throw new Error(`dimension ${d.key} declares splitBy without learning a class`);
     }
@@ -367,6 +378,9 @@ export function assertDeclaredFields(rows) {
     }
     if (d.judgesBody !== undefined && d.judgesBody !== true) {
       throw new Error(`dimension ${d.key} declares judgesBody as ${JSON.stringify(d.judgesBody)}`);
+    }
+    if (d.counterUnjudged !== undefined && (d.counterUnjudged !== true || typeof d.counterClaim !== "string")) {
+      throw new Error(`dimension ${d.key} declares counterUnjudged without a counterClaim`);
     }
     if (d.needsTypeSyntax !== undefined && d.needsTypeSyntax !== true) {
       throw new Error(`dimension ${d.key} declares needsTypeSyntax as ${JSON.stringify(d.needsTypeSyntax)}`);

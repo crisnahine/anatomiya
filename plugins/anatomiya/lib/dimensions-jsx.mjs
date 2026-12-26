@@ -322,6 +322,17 @@ function rootsAtStyled(node) {
   return n?.type === "Identifier" && n.name === "styled";
 }
 
+// What JSX compiles to, for a component written with none. Bare or React's own, since `document.createElement("li")`
+// makes a node of the page, and handed a tag or a component, since `h` and `jsx` are anybody's names.
+const ELEMENT_CALLS = new Set(["createElement", "h", "jsx", "jsxs"]);
+function isElementCall({ type, callee, arguments: args }) {
+  if (type !== "CallExpression") return false;
+  const made = callee.type === "MemberExpression" && !callee.computed && /^p?react$/i.test(callee.object?.name ?? "") ? callee.property : callee;
+  if (made.type !== "Identifier" || !ELEMENT_CALLS.has(made.name)) return false;
+  const of = args[0];
+  return (of?.type === "Literal" && typeof of.value === "string") || (/^(?:Member|Identifier)/.test(of?.type ?? "") && /^\p{Lu}/u.test(of.name ?? of.object?.name ?? ""));
+}
+
 // The shapes a returned element arrives in, peeled iteratively: a chain of
 // ternaries nests one level per operand and a generated file reaches thousands.
 function isElement(node) {
@@ -329,7 +340,7 @@ function isElement(node) {
   while (work.length) {
     const v = value(work.pop());
     if (!v) continue;
-    if (v.type === "JSXElement" || v.type === "JSXFragment") return true;
+    if (v.type === "JSXElement" || v.type === "JSXFragment" || isElementCall(v)) return true;
     if (v.type === "ConditionalExpression") work.push(v.consequent, v.alternate);
     else if (v.type === "LogicalExpression") work.push(v.right, ...(v.operator === "&&" ? [] : [v.left]));
     else if (v.type === "SequenceExpression") work.push(v.expressions[v.expressions.length - 1]);

@@ -176,6 +176,7 @@ test("the scenario run's arguments are refused at the door", async () => {
   assert.match(parseScenarioArgs(["--repo", "r", "--scenario", "s", "--trials", "0"]).error, /positive integer/);
   assert.match(parseScenarioArgs(["--repo", "r", "--scenario", "s", "--effort", "huge"]).error, /--effort takes one of/);
   assert.match(parseScenarioArgs(["--repo", "r", "--scenario", "s", "--nope"]).error, /nope/);
+  assert.match(parseScenarioArgs(["--repo", "r", "--scenario", "s", "--line", " "]).error, /--line takes/);
   const ok = parseScenarioArgs(["--repo", "r", "--scenario", "s", "--model", "claude-opus-5-5", "--raw", "/tmp/raw.json"]);
   assert.deepEqual(ok, { repo: "r", scenario: "s", raw: "/tmp/raw.json", trials: 10, engine: { model: "claude-opus-5-5", effort: ENGINE.effort } });
 });
@@ -251,7 +252,7 @@ test("a scenario run goes from a bare clone to its document, with the plugin on 
   const { status, output, files } = await runScenario(t, () => ({}));
 
   assert.equal(status, 0, output);
-  assert.match(output, /injection verified: A said "src\/x/, output);
+  assert.match(output, /injection verified: A was given "src\/x/, output);
   const doc = readFileSync(files.out, "utf8");
   for (const line of [
     "# Plugin on against plugin off: defaults",
@@ -374,6 +375,24 @@ test("runs of one scenario are scored as one from their raw records, with no clo
   const data = JSON.parse(readFileSync(join(work, "r.json"), "utf8"));
   assert.equal(data.a.length, 3);
   assert.equal(data.b.length, 3);
+});
+
+test("a run that gave arm A one line says so where the plugin is named, and joins no run that did not", async (t) => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const line = "Search before you write.";
+  const withLine = rawRun("a".repeat(40), ["??"], ["||"], { said: { a: line, b: "NONE" }, line });
+  const { status, output, work } = await fromRaw(t, [withLine, withLine]);
+  assert.equal(status, 0, output);
+  const doc = readFileSync(join(work, "r.md"), "utf8");
+  assert.match(doc, /^# One line against nothing: defaults$/m);
+  assert.ok(doc.includes("| measure | one line | nothing | p (Fisher, two-sided) |"), doc);
+  assert.ok(doc.includes("Neither arm runs with the plugin."), doc);
+  assert.equal(JSON.parse(readFileSync(join(work, "r.json"), "utf8")).line, line);
+
+  const mixed = await fromRaw(t, [withLine, rawRun("a".repeat(40), ["??"], ["||"])]);
+  assert.notEqual(mixed.status, 0);
+  assert.match(mixed.output, /another line/);
 });
 
 test("raw records of another commit or another engine are refused, not joined", async (t) => {

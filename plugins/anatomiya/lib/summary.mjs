@@ -1,7 +1,7 @@
 import { degradedSemanticSentence, ORPHAN_CAUSES, truncatedHistoryLine, unexaminedLines, untrackedSentence } from "./render.mjs";
 import { layoutSummary, plural } from "./render-layout.mjs";
 import { oversizedSentence } from "./facts.mjs";
-import { rendersAsDirective, statedSide } from "./slot.mjs";
+import { hasBody, rendersAsDirective, statedSide } from "./slot.mjs";
 import { encode, encodePath, firstLine, locator } from "./encode.mjs";
 import { unreadReasons } from "./readiness.mjs";
 import { listSome, LISTED, PREFIX, RULES_DIR, SETTINGS_PATH, STORE_DIR } from "./rules.mjs";
@@ -45,7 +45,7 @@ const hookRemoved = (dryRun) =>
 export const SUMMARY_SCHEMA = 2;
 
 /** Every fact a scan prints, derived once, so nothing derives it twice. */
-export function scanSummary(result, plan, { dryRun = false, hook = null } = {}) {
+export function scanSummary(result, plan, { dryRun = false, hook = null, untracked = null, byHand = null } = {}) {
   const slots = result.areas.flatMap((a) => a.dimensions);
   // Through the renderer's own partition, or the summary disagrees with the
   // map: a stated slot the model writes by default renders as a counts line.
@@ -79,6 +79,8 @@ export function scanSummary(result, plan, { dryRun = false, hook = null } = {}) 
       countsOnly: result.baseline.countsOnly,
       // Why a pin on disk would not load, which is not the same line as no pin.
       unreadable: result.baseline.unreadable ?? null,
+      ...(result.baseline.unlisted ? { unlisted: result.baseline.unlisted } : {}),
+      ...(byHand ? { byHand } : {}),
     },
     hookRemoved: hook?.removed === true,
     // The reason the install did not happen, where there is one: a settings file
@@ -140,6 +142,7 @@ export function scanSummary(result, plan, { dryRun = false, hook = null } = {}) 
     uncounted: plan.blind ? [] : plan.unreadable,
     held: plan.held.length,
     dryRun,
+    ...(untracked ? { untrackedMap: untracked } : {}),
     ...(Object.keys(targets).length ? { targets } : {}),
   };
 }
@@ -154,8 +157,8 @@ export function scanSummary(result, plan, { dryRun = false, hook = null } = {}) 
  * `state` is the one the scan leaves behind, or would on a dry run.
  */
 function targetSummaries(result, plan) {
-  // An area that states nothing has no file in any directory, so no target lacks one for it.
-  const stated = new Set((plan.result ?? result).areas.filter((a) => a.dimensions.length > 0).map((a) => a.path));
+  // An area with nothing to say has no file in any directory, so no target lacks one for it.
+  const stated = new Set((plan.result ?? result).areas.filter(hasBody).map((a) => a.path));
   const out = {};
   for (const [id, t] of Object.entries(plan.targets)) {
     // Left alone for a caller nobody is watching, which is why it was.
@@ -267,6 +270,7 @@ export function scanLines(s) {
   if (s.semantic) lines.push(s.semantic);
   if (s.layoutLine) lines.push(s.layoutLine);
   lines.push(baselineLine(s.baseline));
+  if (s.baseline.unlisted) lines.push(unlistedLine(s.baseline));
   if (s.truncated)
     lines.push("only part of the corpus was read, so every directive is suppressed and only counts print");
   if (s.orphaned > 0) lines.push(`${plural(s.orphaned, "file")} in no area: ${ORPHAN_CAUSES}`);
@@ -354,9 +358,15 @@ export function scanLines(s) {
   lines.push(...targetLines(s));
   if (s.hookRemoved) lines.push(hookRemoved(s.dryRun));
   if (s.hookRefused) lines.push(`the map is written, and ${s.hookRefused}`);
+  if (s.untrackedMap) lines.push(untrackedMapLine(s.untrackedMap));
   if (!s.dryRun) lines.push(RUNNING_SESSION);
   return lines;
 }
+
+// Before the commit and never after it: where git ignores the map or tracks it, somebody has chosen.
+const untrackedMapLine = ({ lines, exclude }) =>
+  `git shows this map as untracked: to keep it out of your commits, add ${lines.map((line) => `\`${locator(line)}\``).join(", ")} ` +
+  `to ${locator(exclude)}, each on a line of its own; a map that is committed is no longer refreshed`;
 
 /** The scan summary as the record it is, for a reader that is not a terminal. */
 export function scanJson(s) {
@@ -380,6 +390,7 @@ function encodeScan(s) {
     ...s,
     root: locator(s.root),
     historyError: s.historyError == null ? null : encode(s.historyError),
+    ...(s.untrackedMap ? { untrackedMap: { ...s.untrackedMap, lines: s.untrackedMap.lines.map(locator), exclude: locator(s.untrackedMap.exclude) } } : {}),
     ...(s.cochangeError == null ? {} : { cochangeError: encode(s.cochangeError) }),
     rules: {
       ...s.rules,
@@ -456,10 +467,28 @@ function baselineLine(b) {
   if (b.status === "pin-unreadable")
     return `the pin on disk could not be read because ${b.unreadable}, so claims are measured against the current tree and no finding can exceed FIX`;
   if (b.countsOnly)
-    return "no baseline pinned: claims are measured against the current tree, and no finding can exceed FIX. Inside Claude Code the plugin's background refresh pins one when this checkout sits on the tip of origin's default branch with nothing uncommitted, or `/anatomiya:pin` takes one by hand";
+    return `no baseline pinned: claims are measured against the current tree, and no finding can exceed FIX. ${nextPin(b, "pins one", "takes one by hand")}`;
   const drift = b.drift === null ? "" : `, ${plural(b.drift, "file")} changed since the pin (measured against ${b.baseRef ? b.baseRef.ref : "the base"})`;
   return `baseline ${b.sha.slice(0, 8)}${drift}`;
 }
+
+// What keeps a background refresh from ever pinning here, which promising one would send somebody to wait for.
+const NO_REFRESH_PIN = {
+  "no-remote": "This repository has no remote",
+  committed: "This repository commits its map",
+};
+
+/** Who takes the next pin here: a background refresh where one can, and the command. */
+const nextPin = (b, refreshes, command) =>
+  NO_REFRESH_PIN[b.byHand]
+    ? `${NO_REFRESH_PIN[b.byHand]}, so no background refresh ${refreshes}: \`/anatomiya:pin\` ${command}`
+    : `Inside Claude Code the plugin's background refresh ${refreshes} when this checkout sits on the tip of origin's default branch with nothing uncommitted, or \`/anatomiya:pin\` ${command}`;
+
+// The one line here that names the pin command over a pin that loads (E5): what is missing from the pin is a language
+// and not somebody's newer work, and the command takes whatever is checked out, so the line says that too.
+const unlistedLine = (b) =>
+  `${plural(b.unlisted, "file")} of the pinned commit ${b.unlisted === 1 ? "is" : "are"} not in the pin, since the version of the plugin that took it did not read ${b.unlisted === 1 ? "its language, so it counts" : "their languages, so they count"} as newer than the baseline. ` +
+  nextPin(b, "takes it again", "takes it at the commit checked out");
 
 /** What a pin accepted, and where it put it. */
 export function pinSummary({ root = null, previous, next, delta, path, dryRun = false, previousUnreadable = null }) {

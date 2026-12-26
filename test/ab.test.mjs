@@ -225,6 +225,45 @@ test("every trial starts from the commit, the map in arm A and nothing in arm B"
   assert.equal(readFileSync(join(arms.a, ".claude", "rules", "anatomiya-area-0a1b2c3d.md"), "utf8"), "# the map\n");
 });
 
+test("an arm given a line holds it once, in the file the repository's instructions are read from, and no map", async (t) => {
+  const { buildArms, instructionsOf } = await import("../scripts/ab/arms.mjs");
+  const { repo } = armSource(t);
+  const line = "Search before you write.";
+  const commit = (name, text) => {
+    writeFileSync(join(repo, name), text);
+    execFileSync("git", ["add", name], { cwd: repo });
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", name], { cwd: repo });
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+  };
+  const held = async (sha) => {
+    const arms = await buildArms(repo, sha, { line });
+    t.after(() => arms.dispose());
+    await arms.reset();
+    const name = instructionsOf(arms.a);
+    assert.equal(existsSync(join(arms.a, ".claude", "rules")), false, "the map is not in the arm that holds the line");
+    assert.equal(existsSync(join(arms.b, name)) && readFileSync(join(arms.b, name), "utf8").includes(line), false, "nor the line in the other");
+    return { name, text: readFileSync(join(arms.a, name), "utf8") };
+  };
+  assert.deepEqual(await held(commit("note.txt", "x\n")), { name: "CLAUDE.md", text: `\n${line}\n` });
+  assert.deepEqual(await held(commit("AGENTS.md", "Theirs.\n")), { name: "AGENTS.md", text: `Theirs.\n\n${line}\n` });
+  assert.deepEqual(await held(commit("CLAUDE.md", "Ours.\n")), { name: "CLAUDE.md", text: `Ours.\n\n${line}\n` });
+});
+
+test("an arm holds no line where the repository's instructions are a link out of it", needsSymlinks, async (t) => {
+  const { buildArms } = await import("../scripts/ab/arms.mjs");
+  const { repo } = armSource(t);
+  const outside = mkdtempSync(join(tmpdir(), "ab-theirs-"));
+  t.after(() => removeTree(outside));
+  const theirs = join(outside, "CLAUDE.md");
+  writeFileSync(theirs, "Theirs.\n");
+  symlinkSync(theirs, join(repo, "CLAUDE.md"));
+  execFileSync("git", ["add", "CLAUDE.md"], { cwd: repo });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", "link"], { cwd: repo });
+  const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+  await assert.rejects(buildArms(repo, sha, { line: "Search before you write." }), /a link out of the repository/);
+  assert.equal(readFileSync(theirs, "utf8"), "Theirs.\n");
+});
+
 test("the harness resets both arms before every trial it runs", needsShebang, async (t) => {
   // A stand-in for the model that writes the file only when it is not there,
   // as the real one did: an arm carried over from the last trial writes nothing.
@@ -459,6 +498,36 @@ test("an arm that answers wrongly stops the run before any trial", needsShebang,
 
   await assert.rejects(verifyInjection(arms, "src/x/a.ts", "src/x", env, () => {}), /arm B received a map/);
   await assert.rejects(verifyInjection(arms, "src/x/a.ts", "lib", env, () => {}), /arm A did not receive the map/);
+});
+
+test("which map reached an arm is read from what the build loaded, ahead of what the model says", needsShebang, async (t) => {
+  const { verifyInjection } = await import("../scripts/ab.mjs");
+  const base = mkdtempSync(join(tmpdir(), "anatomiya-ab-loaded-"));
+  t.after(() => removeTree(base));
+  const bin = join(base, "bin");
+  mkdirSync(bin);
+  const arms = { a: join(base, "a"), b: join(base, "b") };
+  for (const arm of [arms.a, arms.b]) mkdirSync(join(arm, ".claude/rules"), { recursive: true });
+  writeFileSync(join(arms.a, ".claude/rules/anatomiya-area-1.md"), "---\npaths:\n  - x\n---\n\n# src/x  3 files\n");
+  writeFileSync(join(arms.a, ".claude/rules/house.md"), "# House rules\n");
+  // The hook it was handed is run for each rules file its directory holds, all at once and each given its event in two
+  // parts, and the answer is NONE in both arms.
+  writeFileSync(join(bin, "claude"), [
+    "#!/bin/sh",
+    'while [ $# -gt 0 ]; do [ "$1" = --settings ] && S=$2; shift; done',
+    `C=$(printf '%s' "$S" | sed 's/.*"command":"\\(.*\\)"}]}]}}$/\\1/; s/\\\\\\\\/\\\\/g; s/\\\\"/"/g')`,
+    'for f in "$PWD"/.claude/rules/*.md; do [ -f "$f" ] && { printf "{"; sleep 0.2; printf \'\\n"file_path":"%s"}\' "$f"; } | sh -c "$C" & done; wait',
+    `printf '{"result":"NONE"}'`,
+  ].join("\n") + "\n");
+  chmodSync(join(bin, "claude"), 0o755);
+  const env = { env: { PATH: [bin, "/usr/bin", "/bin"].join(":") } };
+
+  assert.deepEqual(await verifyInjection(arms, "src/x/a.ts", "src/x", env, () => {}), { a: "src/x  3 files", b: "NONE" });
+  await assert.rejects(verifyInjection({ a: arms.a, b: arms.a }, "src/x/a.ts", "src/x", env, () => {}), /arm B received a map/);
+
+  const holding = (line) => [arms, "src/x/a.ts", "src/x", env, () => {}, {}, line];
+  assert.deepEqual(await verifyInjection(...holding("# src/x  3 files")), { a: "# src/x  3 files", b: "NONE" });
+  await assert.rejects(verifyInjection(...holding("Search first.")), /arm A did not receive the line/);
 });
 
 test("neither arm is a linked worktree, so the hooks cannot hand arm B the main checkout's map", async (t) => {
@@ -995,10 +1064,12 @@ test("the installed build still offers the model and the effort this harness pin
 
   const cli = cliPath();
   if (!cli) return t.skip("no Claude Code build on this machine to read");
-  // A prefix of the level list rather than the whole of it: a sixth level added
-  // at the end leaves `medium` exactly where it was, and a guard that reddens
-  // on that costs more than it catches.
-  const wanted = [ENGINE.model, EFFORT_LEVELS.slice(0, 3).map((l) => `"${l}"`).join(",")];
+  // The levels as the build's own refusal lists them and the id in quotes, both
+  // of which one shipped as bytecode still carries whole: the `[1m]` is put on
+  // where it is used. A prefix of the level list rather than the whole of it: a sixth
+  // level added at the end leaves `medium` exactly where it was, and a guard
+  // that reddens on that costs more than it catches.
+  const wanted = [`"${ENGINE.model.replace("[1m]", "")}"`, `one of ${EFFORT_LEVELS.slice(0, 3).join(", ")}`];
   const found = await carriedBy(cli, wanted);
   if (found === null) return t.skip("the installed build could not be read");
 
@@ -1196,6 +1267,14 @@ const KEPT = new Map([
   // 2.1.306 moves both once more: the bytes after them are 0x43 and 0x45.
   ["CLAUDE_CODE_ALWAYS_ENABLE_EFFORTC", "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT, which OVERRIDES scrubs, with the next string-table entry's length byte"],
   ["CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENTE", "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT, which OVERRIDES scrubs, with the next string-table entry's length byte"],
+  // 2.1.358, by name, its code being bytecode.
+  ["CLAUDE_BG_LAUNCH_MODEL_REQUEST", "how a background session is handed the model it was asked for, and a trial starts none"],
+  ["CLAUDE_CODE_RETRY_WATCHDOG_MAX_SUBAGENT_MODEL_LIMIT_WAIT_MS", "how long a refused subagent waits, not what it runs on"],
+  ["CLAUDE_CODE_RUNNER_MODEL_SOCKET", "where a runner's calls go, as an endpoint is"],
+  ["CLAUDE_CODE_USER_DELEGATED_SESSION_ALLOWED_CHECK_MODELS", "which models may check a session handed over by its user, not the one that answers in it"],
+  ["CLAUDE_CODE_USER_DELEGATED_SESSION_ANY_CHECK_MODEL", "the same, for any of them"],
+  ["ANTHROPIC_DEFAULT_MODELC", "ANTHROPIC_DEFAULT_MODEL, which OVERRIDES scrubs, with the next string-table entry's length byte"],
+  ["DISABLE_LITERAL_CONTEXT_MODELING", "a compression setting of a library the build carries"],
   // CLAUDE_CODE_MODEL_CATALOG sat here through 2.1.252 as the off switch for a
   // catalog that was compared and logged. 2.1.257 installs the fetched catalog
   // in place of the compiled model list, so the switch is scrubbed with the URL
@@ -1230,13 +1309,20 @@ async function namesIn(cli) {
   const { MIN_BUNDLE } = await import("../scripts/claude-build.mjs");
   if (statSync(cli).size < MIN_BUNDLE) return null;
 
-  const shaped = /\b(?:ANTHROPIC|CLAUDE|CLAUDE_CODE|MAX|DISABLE|FALLBACK)_[A-Z0-9_]*(?:MODEL|EFFORT|THINKING)[A-Z0-9_]*\b/g;
+  const run = /(?:ANTHROPIC|CLAUDE|MAX|DISABLE|FALLBACK)_[A-Z0-9_]+/g;
+  // A string table holds one name right behind another, with nothing between them.
+  const starts = /(?<!_)(?=(?:ANTHROPIC|CLAUDE|MAX|DISABLE|FALLBACK|SELF_HOSTED)_)/;
+  const shaped = /^(?:ANTHROPIC|CLAUDE|MAX|DISABLE|FALLBACK)_[A-Z0-9_]*(?:MODEL|EFFORT|THINKING)/;
   const found = new Set();
   let tail = "";
   const stream = createReadStream(cli, { encoding: "latin1", highWaterMark: 1 << 22 });
   for await (const chunk of stream) {
     const hay = tail + chunk;
-    for (const m of hay.matchAll(shaped)) found.add(m[0]);
+    for (const m of hay.matchAll(run)) {
+      // One the chunk cuts off is read whole with the next.
+      const names = m[0].split(starts).slice(0, m.index + m[0].length === hay.length ? -1 : undefined);
+      for (const name of names) if (shaped.test(name)) found.add(name);
+    }
     tail = hay.slice(-128);
   }
   return found;
@@ -1319,7 +1405,7 @@ test("the result document is rendered from the result, with both arms' numbers w
     "| effort | medium |",
     "| context window | 1000000 |",
     "| trials per arm | 2 |",
-    'Injection: arm A answered "src/x 20 files", arm B answered "NONE".',
+    'Injection: arm A was given "src/x 20 files", arm B "NONE".',
     "| trials that wrote a file | 1/2 | 1/2 |",
     "| trials cut short by the turn cap or an error | 1/2 | 0/2 |",
     "| trials that finished and wrote nothing | 0/2 | 1/2 |",
@@ -1394,7 +1480,7 @@ test("the harness completes a run from an empty state and writes the document", 
   }
 
   assert.equal(status, 0, `${stdout}\n${stderr}`);
-  assert.match(stdout, /injection verified: A said "src\/x/, stdout);
+  assert.match(stdout, /injection verified: A was given "src\/x/, stdout);
   assert.match(stdout, /wrote .*result\.md/, stdout);
   const doc = readFileSync(out, "utf8");
   for (const line of [

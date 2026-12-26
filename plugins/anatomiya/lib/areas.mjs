@@ -2,8 +2,9 @@ import { dirname } from "node:path/posix";
 import { createHash } from "node:crypto";
 // The registry's own table, or the glob delivers to less than the counts were
 // taken over. Listing an extension the repository does not use matches nothing
-// extra, so the list is the language's rather than the area's.
-import { EXT_BY_LANG, LANGUAGES, rootIsPackage } from "./langs.mjs";
+// extra, so for a language a parser reads the list is the language's rather than
+// the area's; `extensionsOf` narrows the list of one read as text.
+import { EXT_BY_LANG, LANGUAGES, readAsText, rootIsPackage } from "./langs.mjs";
 import { baseOf, byCode } from "./paths.mjs";
 import { sanitisePath } from "./encode.mjs";
 
@@ -121,14 +122,28 @@ export function areaLabel(path, encodeName) {
  * name reached the path encoder whole and lost its leading `**` to the markdown
  * bullet rule.
  */
-export function globEntry(path, langs, { recursive = true, negated = false } = {}) {
-  const exts = [...new Set(langs.flatMap((l) => EXT_BY_LANG[l] || []))].sort();
+export function globEntry(path, langs, { recursive = true, negated = false, worn = null } = {}) {
+  const exts = [...extensionsOf(langs, worn)].sort();
   // An empty list would render as `*.{}`, a glob that matches nothing and reads
   // like a working one.
   if (exts.length === 0) throw new Error(`no known extensions for langs: ${langs.join(",") || "(none)"}`);
   const ext = exts.length === 1 ? exts[0] : `{${exts.join(",")}}`;
   return entry(path, recursive ? `**/*.${ext}` : `*.${ext}`, negated);
 }
+
+/**
+ * The extensions a pattern over these languages spells. A language read lexically spells the ones the
+ * repository's files wear, `worn`: shell alone claims twenty-one, and a pattern naming them all is paid for in
+ * every area that holds a script. Where nothing worn is left, a directory of one Makefile, they are all spelled.
+ */
+function extensionsOf(langs, worn) {
+  const claimed = langs.flatMap((l) => (EXT_BY_LANG[l] || []).map((ext) => [ext, worn === null || !readAsText(l) || worn.has(ext)]));
+  const held = claimed.filter(([, kept]) => kept);
+  return new Set((held.length ? held : claimed).map(([ext]) => ext));
+}
+
+/** Every extension a list of files wears. */
+const wornBy = (files) => new Set(files.map((f) => baseOf(f.rel)).map((name) => name.slice(name.lastIndexOf(".") + 1)));
 
 // "." is the repository root, which contributes no directory half at all: the
 // whole pattern is the tail, and a caller that encoded it would strip the
@@ -166,10 +181,10 @@ const BARE_NAMES = LANGUAGES.flatMap((l) => l.filenames);
  * `under` names a directory at any depth below `dir` that every pattern goes
  * through, which a recursive pattern alone can spell.
  */
-function patternsFor(dir, langs, { recursive, negated }, bare, under = null) {
+function patternsFor(dir, langs, { recursive, negated }, { bare, worn }, under = null) {
   const via = (e) => (under === null ? e : { ...e, tail: `**/${under}/${e.tail}` });
   return [
-    via(globEntry(dir, langs, { recursive, negated })),
+    via(globEntry(dir, langs, { recursive, negated, worn })),
     ...bare.map((name) => via(entry(dir, recursive ? `**/${name}` : name, negated))),
   ];
 }
@@ -491,8 +506,8 @@ function cutsOwn(g, own) {
 }
 
 /** The left-out files inside an area that its extension brace or its bare names would spell. */
-function reachable(area, uncounted, bare) {
-  const exts = new Set(area.langs.flatMap((l) => EXT_BY_LANG[l] || []).map(foldCase));
+function reachable(area, uncounted, { bare, worn }) {
+  const exts = new Set([...extensionsOf(area.langs, worn)].map(foldCase));
   const names = new Set(bare.map(foldCase));
   const under = underArea(area.path, "");
   return uncounted.filter((f) => {
@@ -525,10 +540,12 @@ function reachable(area, uncounted, bare) {
  */
 function assignGlobs(areas, files, uncounted) {
   const counted = corpusTree(files);
+  const worn = wornBy(files);
   for (const area of areas) {
     const mine = corpusTree(area.files);
     const bare = BARE_NAMES.filter((n) => area.files.some((f) => baseOf(f.rel) === n));
-    const { byName, inTree } = byExcludedName(area, reachable(area, uncounted, bare));
+    const spelled = { bare, worn };
+    const { byName, inTree } = byExcludedName(area, reachable(area, uncounted, spelled));
     const corpus = withLeftOut(counted, inTree);
     // A tie goes to the shape with no negation: one pattern to read rather than
     // a pattern and a list of holes.
@@ -545,13 +562,13 @@ function assignGlobs(areas, files, uncounted) {
     // names this area actually holds, so nothing is excluded that was never
     // matched.
     const globs = cover
-      .flatMap((e) => (e.name === undefined ? patternsFor(e.dir, area.langs, e, bare) : [entry(e.dir, e.name, true)]))
+      .flatMap((e) => (e.name === undefined ? patternsFor(e.dir, area.langs, e, spelled) : [entry(e.dir, e.name, true)]))
       .sort((a, b) => a.negated - b.negated);
     // Cut out by name only where the cover would otherwise reach them.
     const names = [...byName].filter(([, fs]) => fs.some((f) => globsReach(globs, f.rel))).map(([n]) => n).sort(byCode);
     const own = foldedPaths(area.files);
     area.globs = globs
-      .concat(names.flatMap((n) => patternsFor(area.path, area.langs, { recursive: true, negated: true }, bare, n)))
+      .concat(names.flatMap((n) => patternsFor(area.path, area.langs, { recursive: true, negated: true }, spelled, n)))
       .filter((g) => !(g.negated && cutsOwn(g, own)))
       .map(assertGlobSafe);
   }

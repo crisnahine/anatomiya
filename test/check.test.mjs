@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { needsBatchZ, needsPathControl, needsPosixPaths, needsPosixPermissions, needsPosixSpecialFiles, needsShebang, needsSymlinks, needsUnreadableDirs, removeTree } from "./platform.mjs";
 import { repository } from "./repository.mjs";
+import { clean, dim, facts, glob, swallow } from "./map-fixture.mjs";
 import fs, { chmodSync, mkdtempSync, mkdirSync, readdirSync, writeFileSync, readFileSync, realpathSync, symlinkSync, rmSync, existsSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -13,7 +14,8 @@ import { addWorktree, git, scratch } from "./git-worktrees.mjs";
 import { scriptGit } from "./git-script.mjs";
 
 import { needsRuby } from "./ruby-available.mjs";
-import { cappedBy, check, comparison, unreadReason, unreadCode } from "../plugins/anatomiya/lib/check.mjs";
+import { cappedBy, check, comparison } from "../plugins/anatomiya/lib/check.mjs";
+import { unreadReason, unreadCode } from "../plugins/anatomiya/lib/judge.mjs";
 import { severityFor } from "../plugins/anatomiya/lib/verdict.mjs";
 import { Unasked } from "../plugins/anatomiya/lib/git.mjs";
 import { formatReport, formatReportGithub, formatReportJson, CAVEATS } from "../plugins/anatomiya/lib/check-report.mjs";
@@ -25,10 +27,9 @@ import { buildPin, writePin } from "../plugins/anatomiya/lib/baseline.mjs";
 import { collect } from "../plugins/anatomiya/lib/corpus.mjs";
 import { discover } from "../plugins/anatomiya/lib/areas.mjs";
 import { parseTreeFile } from "../plugins/anatomiya/lib/tree-sitter-file.mjs";
+import { EXT_BY_LANG } from "../plugins/anatomiya/lib/langs.mjs";
+import { rowByKey } from "../plugins/anatomiya/lib/registry.mjs";
 import { runNotice } from "../plugins/anatomiya/lib/hook-verbs.mjs";
-
-// The area record carries a glob in the two halves it is composed from.
-const glob = (dir) => ({ negated: false, dir, tail: "**/*.ts" });
 
 /**
  * Every case here builds a real git repository, because the properties under
@@ -42,62 +43,6 @@ function repo(t, build) {
   const made = repository(t, { prefix: "anatomiya-check-" });
   build(made);
   return made.dir;
-}
-
-const swallow = (n) =>
-  Array.from({ length: n }, (_, i) => `export function f${i}() { try { go${i}() } catch (e) { } }`).join("\n") + "\n";
-
-const clean = (n) =>
-  Array.from({ length: n }, (_, i) => `export function g${i}() { try { go${i}() } catch (e) { log(e) } }`).join("\n") + "\n";
-
-const dim = (o = {}) => ({
-  key: "swallowed_error",
-  precision: "precise",
-  directive: true,
-  gate: null,
-  applicability: 6,
-  candidates: 60,
-  conforming: 60,
-  exceptions: [],
-  baseline: { candidates: 60, conforming: 60, exceptions: [] },
-  ...o,
-});
-
-/**
- * The two files the check reads: the rendered map's facts, and the pin that
- * says which files the baseline population held. They are separate on disk
- * because the pin stores no counts, so there is nothing to fall back to when
- * its sha goes unreachable.
- */
-function facts(dir, { sha, dimensions = [dim()], path = "src", fileCount = 8, pinned = null, areas = null, capabilities = [], frameworks = [] } = {}) {
-  const store = join(dir, ".claude/anatomiya");
-  mkdirSync(store, { recursive: true });
-  const mapped = areas
-    || [{ id: "aaaaaaaa", path, globs: [glob(path)], fileCount, dimensions }];
-  // Through the writer, never hand-built. This fixture used to spell `schema: 1`
-  // while the writer emitted 3, so every one of these tests read the check
-  // against a shape nothing had produced for two versions.
-  writeFacts(dir, {
-    root: dir,
-    scannedAt: "2026-01-01T00:00:00.000Z",
-    corpus: { files: fileCount, frameworks, capabilities },
-    parse: { parsed: fileCount },
-    suppressAll: false,
-    areas: mapped,
-  });
-  if (!sha) return;
-  writeFileSync(
-    join(store, "baseline.json"),
-    JSON.stringify({
-      schema: 1,
-      sha,
-      areas: mapped.map((a) => ({
-        id: a.id,
-        path: a.path,
-        files: pinned || Array.from({ length: fileCount }, (_, i) => `${a.path}/f${i}.ts`),
-      })),
-    })
-  );
 }
 
 const sha = (dir, ref = "HEAD") =>
@@ -758,7 +703,7 @@ test("a dimension a gate suppressed cannot demand anything", async (t) => {
   assert.match(hits[0].reason, /authors/);
 });
 
-test("a file in no mapped area is a NIT", async (t) => {
+test("a file in no mapped area is asked nothing, since nothing was counted there", async (t) => {
   const dir = repo(t, ({ git, write, commit }) => {
     write("tools/a.ts", clean(2));
     commit("init");
@@ -769,19 +714,16 @@ test("a file in no mapped area is a NIT", async (t) => {
   facts(dir, { sha: sha(dir, "main") });
 
   const r = await check(dir, { baseRef: "main" });
-  const hits = forKey(r, "swallowed_error");
 
-  assert.equal(hits.length, 1);
-  assert.equal(hits[0].severity, "NIT");
-  assert.equal(hits[0].area, null);
+  assertExamined(r, "tools/a.ts");
+  assert.deepEqual(r.findings, []);
 });
 
-test("a dimension the map never counted inside an area is not reported at all", async (t) => {
+test("a dimension the map never counted is not reported, inside an area or outside every one", async (t) => {
   // Inside a mapped area the scan recorded every dimension it saw a site of, so
-  // a key missing from that list is one the map deliberately said nothing
-  // about. Outside every area nothing was measured, which is what the NIT is
-  // for, and the same source is written to both places to prove the difference
-  // is the map rather than the code.
+  // a key missing from that list is one the map said nothing about, and outside
+  // every area nothing was measured. The same source is judged under a map that
+  // counted it, to prove the difference is the map rather than the code.
   const dir = repo(t, ({ git, write, commit }) => {
     write("src/a.ts", clean(2));
     write("tools/a.ts", clean(2));
@@ -791,17 +733,13 @@ test("a dimension the map never counted inside an area is not reported at all", 
     write("tools/a.ts", clean(2) + swallow(1));
     commit("swallow in both");
   });
-  facts(dir, {
-    sha: sha(dir, "main"),
-    dimensions: [dim({ key: "module_state_const" })],
-  });
+  const judgedBy = async (dimensions) => {
+    facts(dir, { sha: sha(dir, "main"), dimensions });
+    return forKey(await check(dir, { baseRef: "main" }), "swallowed_error").map((f) => f.path);
+  };
 
-  const r = await check(dir, { baseRef: "main" });
-
-  assert.deepEqual(
-    forKey(r, "swallowed_error").map((f) => f.path),
-    ["tools/a.ts"]
-  );
+  assert.deepEqual(await judgedBy([dim({ key: "module_state_const" })]), []);
+  assert.deepEqual(await judgedBy([dim()]), ["src/a.ts"]);
 });
 
 test("the deepest area containing a file supplies its claims", async (t) => {
@@ -846,7 +784,7 @@ test("a worktree with no map of its own is pointed at its main checkout's", asyn
   const wt = addWorktree(dir, join(scratch(t), "wt"), "work");
 
   const before = (await check(wt, { baseRef: "main" })).caveats.find((c) => c.code === CAVEATS.NO_MAP);
-  assert.equal(before.message, "no map on disk, so nothing was stated and nothing can be enforced", "no map anywhere");
+  assert.equal(before.message, "no map on disk, so nothing can be enforced; run `/anatomiya:scan` first", "no map anywhere");
 
   await writeMap(await scan(dir), {});
   const r = await check(wt, { baseRef: "main" });
@@ -904,12 +842,9 @@ test("no map on disk enforces nothing and says so", async (t) => {
   });
 
   const r = await check(dir, { baseRef: "main" });
-  const hits = forKey(r, "swallowed_error");
 
   assert.ok(r.caveats.some((c) => c.code === CAVEATS.NO_MAP));
-  assert.equal(hits.length, 1);
-  assert.equal(hits[0].severity, "NIT");
-  assert.equal(hits[0].area, null);
+  assert.deepEqual(r.findings, []);
 });
 
 test("a changed Ruby file is parsed by prism and its new violation is reported", needsRuby, async (t) => {
@@ -938,7 +873,7 @@ test("a changed Ruby file is parsed by prism and its new violation is reported",
     "a Ruby file in the diff is examined, not skipped"
   );
   assert.ok(
-    !notes(r).some((m) => /could not be parsed|not examined/.test(m)),
+    !notes(r).some((m) => /could not be read|not examined/.test(m)),
     `no parse caveat: ${notes(r).join(" | ")}`
   );
   assert.equal(r.findings.length, 1, "the rescue that ignores its error is newly introduced");
@@ -1052,11 +987,7 @@ test("facts written by a newer scan are not read as if their shape were known", 
     notes(r).some((m) => /schema/.test(m)),
     `expected the unreadable map to be named: ${notes(r).join(" | ")}`
   );
-  assert.deepEqual(
-    r.findings.filter((f) => f.severity !== "NIT"),
-    [],
-    "and nothing is enforced from a map this reader cannot read"
-  );
+  assert.deepEqual(r.findings, [], "and nothing is said from a map this reader cannot read");
 });
 
 test("a plain-Ruby branch is not asked a Rails question", needsRuby, async (t) => {
@@ -1073,12 +1004,16 @@ test("a plain-Ruby branch is not asked a Rails question", needsRuby, async (t) =
     commit("stamp it");
   });
 
+  facts(dir, { sha: sha(dir, "main"), areas: [
+    { id: "aaaaaaaa", path: "lib", globs: [{ negated: false, dir: "lib", tail: "**/*.rb" }], fileCount: 8, dimensions: [dim({ key: "zone_aware_time" })] },
+  ] });
+
   const r = await check(dir, { baseRef: "main" });
 
   assert.deepEqual(
     forKey(r, "zone_aware_time"),
     [],
-    `no app/models, db/migrate or config/application.rb in this corpus: ${JSON.stringify(r.findings)}`
+    `the map records no Rails in this repository: ${JSON.stringify(r.findings)}`
   );
 });
 
@@ -1094,12 +1029,16 @@ test("a Rails branch is still asked the Rails question", needsRuby, async (t) =>
     commit("stamp it");
   });
 
+  facts(dir, { sha: sha(dir, "main"), areas: [
+    { id: "aaaaaaaa", path: "app/models", globs: [{ negated: false, dir: "app/models", tail: "**/*.rb" }], fileCount: 8, dimensions: [dim({ key: "zone_aware_time" })] },
+  ], frameworks: ["rails"] });
+
   const r = await check(dir, { baseRef: "main" });
 
   assert.equal(
     forKey(r, "zone_aware_time").length,
     1,
-    `app/models is the Rails signal: ${JSON.stringify(r.findings)}`
+    `the same row under a map that records Rails: ${JSON.stringify(r.findings)}`
   );
 });
 
@@ -1565,6 +1504,55 @@ test("a renamed file counts once, and under its own name", async (t) => {
   assert.match(note.message, /^1 file/, "one file, not two");
 });
 
+test("a check with nothing between HEAD and its base says that nothing was compared, and how to name a commit", async (t) => {
+  // Work committed straight to the default branch: the base a check picks there
+  // is the commit checked out, and "0 findings" read as a clean change.
+  const dir = repo(t, ({ write, commit }) => {
+    write("src/a.ts", clean(2));
+    commit("init");
+    write("src/a.ts", clean(2) + swallow(1));
+    commit("swallow");
+  });
+  facts(dir, { sha: sha(dir) });
+  const said = (r) => r.caveats.filter((c) => c.code === CAVEATS.OWN_BASE);
+
+  const own = await check(dir, {});
+  assert.deepEqual(said(own), [
+    {
+      code: "own-base",
+      message: "HEAD is the commit main names and no source file is uncommitted, so nothing was compared; name an earlier commit with --base to check what is committed",
+    },
+  ]);
+  assert.match(formatReport(own), /with --base to check what is committed/, "whole, under the report's cap");
+
+  // What it names is what answers.
+  const earlier = await check(dir, { baseRef: "HEAD~1" });
+  assert.deepEqual(said(earlier), []);
+  assert.equal(forKey(earlier, "swallowed_error").length, 1);
+
+  // Uncommitted work is compared with that commit, and has a note of its own.
+  writeFileSync(join(dir, "src/b.ts"), clean(2));
+  const fresh = await check(dir, {});
+  assert.deepEqual(said(fresh), []);
+  assert.ok(fresh.caveats.some((c) => c.code === CAVEATS.READ_FROM_TREE));
+  rmSync(join(dir, "src/b.ts"));
+  rmSync(join(dir, "src/a.ts"));
+  assert.deepEqual(said(await check(dir, {})), [], "a deletion nobody committed is a change too");
+});
+
+test("a branch that changed no source is compared, and says nothing of its base", async (t) => {
+  const dir = repo(t, ({ git, write, commit }) => {
+    write("src/a.ts", clean(2));
+    commit("init");
+    git("checkout", "-q", "-b", "work");
+    write("notes.txt", "words\n");
+    commit("notes");
+  });
+  facts(dir, { sha: sha(dir, "main") });
+
+  assert.deepEqual((await check(dir, {})).caveats.filter((c) => c.code === CAVEATS.OWN_BASE), []);
+});
+
 test("the store the map writes is not counted as pending work", async (t) => {
   // facts.json and the rendered rules are this tool's own output. Counting them
   // would fire the caveat on every clean repository that has been scanned.
@@ -1716,6 +1704,52 @@ test("data and prose the base edited beside the code do not age the map", async 
   assert.equal(forKey(r, "swallowed_error")[0].severity, "MUST-FIX");
 });
 
+test("seed files no claim is asked of neither age the map nor hide that it aged", async (t) => {
+  const code = Array.from({ length: 8 }, (_, i) => `src/f${i}.ts`);
+  const seeds = Array.from({ length: 40 }, (_, i) => `src/seeds/s${i}.sql`);
+  const checked = async (moved, pinned) => {
+    const dir = repo(t, ({ git, write, commit }) => {
+      for (const rel of code) write(rel, clean(2));
+      for (const rel of pinned) write(rel, "INSERT INTO a VALUES (1);\n");
+      commit("pin here");
+      for (const rel of moved) write(rel, rel.endsWith(".sql") ? "INSERT INTO a VALUES (2);\n" : clean(4));
+      commit("the world moved");
+
+      git("checkout", "-q", "-b", "work");
+      write("src/f0.ts", clean(2) + swallow(1));
+      commit("my change");
+    });
+    facts(dir, { sha: sha(dir, "main~1"), fileCount: 8, pinned: [...code, ...pinned] });
+    const r = await check(dir, { baseRef: "main" });
+    return [r.drift, r.staleReason, forKey(r, "swallowed_error")[0].severity];
+  };
+
+  assert.deepEqual(await checked(seeds, seeds.slice(0, 2)), [{ changed: 0, mapped: 8, share: 0 }, null, "MUST-FIX"]);
+  assert.deepEqual(
+    await checked(code.slice(1, 5), seeds),
+    [{ changed: 4, mapped: 8, share: 0.5 }, "4 of 8 mapped files changed since the pin", "FIX"]
+  );
+});
+
+test("a pin whose every file is in a language no claim is asked of holds nothing that drifts", async (t) => {
+  const seeds = Array.from({ length: 4 }, (_, i) => `src/s${i}.sql`);
+  const dir = repo(t, ({ git, write, commit }) => {
+    for (const rel of seeds) write(rel, "INSERT INTO a VALUES (1);\n");
+    commit("pin here");
+    for (const rel of seeds) write(rel, "INSERT INTO a VALUES (2);\n");
+    commit("the world moved");
+    git("checkout", "-q", "-b", "work");
+    write(seeds[0], "INSERT INTO a VALUES (3);\n");
+    commit("my change");
+  });
+  facts(dir, { sha: sha(dir, "main~1"), fileCount: 4, pinned: seeds });
+
+  const r = await check(dir, { baseRef: "main" });
+
+  assert.equal(r.staleReason, null);
+  assert.deepEqual(r.drift, { changed: 0, mapped: 0, share: 0 });
+});
+
 test("drift at exactly the share that caps severity caps it", async (t) => {
   // Two of eight is the cliff itself, so a `>` where `>=` belongs moves it unseen.
   const dir = repo(t, ({ git, write, commit }) => {
@@ -1823,7 +1857,7 @@ test("an exception recorded on the baseline population still exempts", () => {
 test("nothing in the table says BLOCK", () => {
   const seen = new Set();
   for (const capped of [null, "no merge base"]) {
-    for (const d of [null, dim(), dim({ directive: false }), dim({ precision: "partial" })]) {
+    for (const d of [dim(), dim({ directive: false }), dim({ precision: "partial" })]) {
       seen.add(severityFor({ path: "src/a.ts" }, { dim: d, capped }).severity);
     }
   }
@@ -2032,7 +2066,7 @@ test("a producer the corpus excludes is not held to an obligation", needsRuby, a
   assert.deepEqual(forKey(await check(dir, {}), "rake_task_spec"), []);
 });
 
-test("a generated file the corpus leaves out is not judged against the map", async (t) => {
+test("a file the corpus leaves out as generated, bundled or another format is not judged against the map", async (t) => {
   // The scan drops a file stamped as generated, or declared so in
   // `.gitattributes`, and the check filtered by the path alone: a branch that
   // regenerated a client got a MUST-FIX per site in code nobody writes by hand,
@@ -2044,6 +2078,10 @@ test("a generated file the corpus leaves out is not judged against the map", asy
     write("src/client.ts", "// @generated by openapi-generator. DO NOT EDIT.\n" + swallow(1));
     write("src/proto/types.ts", swallow(1));
     write(".gitattributes", "src/proto/** linguist-generated\n");
+    // A newer copy of a bundled project, and a shell session cram checks.
+    write("src/deps/http/COPYING", "BSD\n");
+    write("src/deps/http/client.ts", swallow(1));
+    write("t/run.t", "Run it:\n\n  $ mytool\n  ok\n");
     // The control: a hand-written file on the same branch is still judged.
     write("src/mine.ts", swallow(1));
     commit("regenerate");
@@ -2262,9 +2300,16 @@ test("a pending path that resolves outside the repository is not read", needsPos
   });
   symlinkSync(join(outside, "secret.ts"), join(dir, "src", "leak.ts"));
 
+  facts(dir, { sha: sha(dir, "main") });
+
   const r = await check(dir, { baseRef: "main" });
 
   assert.deepEqual(forKey(r, "swallowed_error"), [], JSON.stringify(r.findings));
+
+  // The same bytes as a file of the repository are a finding, so the silence above is the link.
+  rmSync(join(dir, "src", "leak.ts"));
+  writeFileSync(join(dir, "src", "leak.ts"), swallow(2));
+  assert.ok(forKey(await check(dir, { baseRef: "main" }), "swallowed_error").length > 0);
 });
 
 // The header counted the two sets and printed the second only when the numbers
@@ -2690,8 +2735,8 @@ test("a file the check could not read names its own cause, in the singular", () 
   assert.equal(unreadReason({ kind: "crashed" }), "crashed the parser");
   assert.equal(unreadReason({ kind: "rejected" }), "holds syntax the parser rejected");
   assert.equal(unreadReason({ kind: "oversize" }), "exceeded the size cap");
-  assert.equal(unreadReason({ kind: "unreadable" }), "could not be parsed");
-  assert.equal(unreadReason(null), "could not be parsed", "no record at all is the same as unreadable");
+  assert.equal(unreadReason({ kind: "unreadable" }), "could not be read");
+  assert.equal(unreadReason(null), "could not be read", "no record at all is the same as unreadable");
 });
 
 test("a file a grammar could not read is not blamed on the branch's syntax", () => {
@@ -3003,6 +3048,24 @@ test("a new file breaking the area's learned filename class is a finding", async
   const found = forKey(report, "file_naming_case");
   assert.deepEqual(found.map((f) => f.path), ["src/orderList.ts"]);
   assert.equal(found[0].claim, "files here are named kebab-case");
+});
+
+test("the filename rule is enforced in every language the map states it for", async (t) => {
+  // Julia has the filename row and no other, and every changed `.jl` file was dropped before any row was asked.
+  const { langs } = rowByKey("file_naming_case");
+  const named = langs.map((lang) => `src/ZzProbe${lang}Name.${EXT_BY_LANG[lang][0]}`);
+  const dir = repo(t, ({ git, write, commit }) => {
+    write("src/user-profile.ts", `export const a = 1;\n`);
+    commit("init");
+    git("checkout", "-q", "-b", "work");
+    for (const rel of named) write(rel, "\n");
+    commit("add");
+  });
+  facts(dir, { sha: sha(dir, "main"), dimensions: [dim({ key: "file_naming_case", learned: "kebab-case" })] });
+
+  const found = forKey(await check(dir), "file_naming_case");
+
+  assert.deepEqual(found.map((f) => f.path).sort(), named.sort());
 });
 
 test("a modified file keeping its old name is not a filename finding", async (t) => {
@@ -4293,6 +4356,65 @@ test("a subclass of a base the branch adds in the same area conforms when that b
   assert.deepEqual(found.map((f) => f.path), ["app/models/outside.rb"], JSON.stringify(found));
 });
 
+test("a base the branch names from inside its namespace is the class the map spelled out", needsRuby, async (t) => {
+  // The fold learned `Admin::Field::Base` from an area that also writes `Base` and `Field::Base`, and recorded
+  // `Admin::Field::Associative` as reaching it. Each branch file names them as the area's own files do.
+  const dir = repo(t, ({ git, write, commit }) => {
+    const field = (name, base) => write(`lib/field/${name}.rb`, `module Admin\n  module Field\n    class ${name} < ${base}\n    end\n  end\nend\n`);
+    field("Text", "Base");
+    commit("init");
+    git("checkout", "-q", "-b", "work");
+    field("Bare", "Base");
+    field("Partly", "Field::Base");
+    field("Many", "Associative");
+    field("Ranged", "Field::Base");
+    field("Slider", "Ranged");
+    field("Odd", "Struct");
+    commit("add");
+  });
+  facts(dir, {
+    sha: sha(dir, "main"),
+    areas: [{
+      id: "aaaaaaaa",
+      path: "lib/field",
+      globs: [{ negated: false, dir: "lib/field", tail: "**/*.rb" }],
+      fileCount: 8,
+      dimensions: [dim({ key: "class_base", learned: "Admin::Field::Base", reaches: ["Admin::Field::Associative"] })],
+    }],
+  });
+
+  const report = await check(dir);
+
+  const found = forKey(report, "class_base");
+  assert.deepEqual(found.map((f) => f.path), ["lib/field/Odd.rb"], JSON.stringify(found));
+});
+
+test("a scanned area half of whose classes write `< Base` and half `< Field::Base` takes a new class of either spelling", needsRuby, async (t) => {
+  // The scan spells the one class out, `Acme::Field::Base`, which no file of the area writes. Both spellings mean it.
+  const field = (write, name, base) => write(`lib/field/${name.toLowerCase()}.rb`, `module Acme\n  module Field\n    class ${name} < ${base}\n      def call; end\n    end\n  end\nend\n`);
+  const dir = repo(t, ({ write, commit }) => {
+    write("lib/field/base.rb", "module Acme\n  module Field\n    class Base\n      def call; end\n    end\n  end\nend\n");
+    for (let i = 0; i < 40; i++) field(write, `Kind${i}`, i % 2 ? "Base" : "Field::Base");
+    commit("init");
+  });
+  const map = await scan(dir);
+  const row = map.areas.flatMap((area) => area.dimensions).find((d) => d.key === "class_base");
+  assert.equal(row?.learned, "Acme::Field::Base", JSON.stringify(row));
+  writeMap(map, {});
+  const run = (...args) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+  run("checkout", "-q", "-b", "work");
+  const write = (rel, text) => writeFileSync(join(dir, rel), text);
+  field(write, "Partly", "Field::Base");
+  field(write, "Bare", "Base");
+  field(write, "Odd", "Object");
+  run("add", "lib");
+  run("-c", "user.name=T", "-c", "user.email=t@t.test", "commit", "-qm", "add");
+
+  const found = forKey(await check(dir), "class_base");
+
+  assert.deepEqual(found.map((f) => f.path), ["lib/field/odd.rb"], JSON.stringify(found));
+});
+
 test("a class the branch moves off the learned base no longer carries its subclasses", needsRuby, async (t) => {
   // The pinned map says User reaches the base, and the branch says it does not
   // any more; the branch's tree is the one being judged.
@@ -4779,6 +4901,29 @@ test("a filename class no gate stated speaks as its count too", async (t) => {
   assert.deepEqual(found.map((f) => [f.severity, f.claim, f.toldInClaim]), [["NIT", "files here are named kebab-case: no convention. 50 of 60 sites (ratio)", true]]);
 });
 
+test("a site the count puts with the majority draws nothing where no rule is stated", async (t) => {
+  const dir = repo(t, ({ git, write, commit }) => {
+    write("src/user-profile.ts", `export const a = 1;\n`);
+    commit("init");
+    git("checkout", "-q", "-b", "work");
+    write("src/orderList.ts", `export let b = 2;\n`);
+    commit("add");
+  });
+  const nits = async (conforming) => {
+    const unstated = { states: null, directive: false, gate: "ratio", conforming, baseline: { candidates: 60, conforming, exceptions: [] } };
+    facts(dir, { sha: sha(dir, "main"), dimensions: [dim({ key: "file_naming_case", learned: "kebab-case", ...unstated }), dim({ key: "module_state_const", ...unstated })] });
+    const r = await check(dir);
+    assertExamined(r, "src/orderList.ts");
+    return r.findings.map((f) => [f.dimension, f.severity]);
+  };
+
+  const both = [["file_naming_case", "NIT"], ["module_state_const", "NIT"]];
+  assert.deepEqual((await nits(50)).sort(), both);
+  assert.deepEqual((await nits(30)).sort(), both, "half is no majority on the other side");
+  assert.deepEqual(await nits(29), []);
+  assert.deepEqual(await nits(0), []);
+});
+
 test("a NIT on a claim that ends in a full stop prints no stop before its colon", async (t) => {
   const dir = repo(t, ({ git, write, commit }) => {
     write("src/a.tsx", `import { useState } from "react";\nexport function A() {\n  const [x] = useState(0);\n  return <div>{x}</div>;\n}\n`);
@@ -4970,6 +5115,36 @@ test("an acronym component name is not judged by a PascalCase claim over files t
     ["src/DEBUG_PANEL.jsx"],
     JSON.stringify(forKey(r, "file_naming_case"))
   );
+});
+
+test("a name the file's subject fixes is not judged by a learned PascalCase, and is by any other class", async (t) => {
+  const element = (name) => `export const ${name} = () => <div />\n`;
+  const dir = repo(t, ({ git, write, commit }) => {
+    write("src/UserCard.tsx", element("UserCard"));
+    commit("init");
+    git("checkout", "-q", "-b", "work");
+    write("src/ERC4626.behavior.js", "exports.a = 1\n");
+    write("src/ERC4626_OLD.js", "exports.a = 1\n");
+    write("src/useToast.tsx", element("Toast"));
+    write("src/fontProviders.test.tsx", element("Host"));
+    write("src/fontProviders.spec.jsx", element("Host"));
+    write("src/fontPicker.tsx", element("FontPicker"));
+    write("src/userland.tsx", element("Userland"));
+    write("src/usedFonts.tsx", element("UsedFonts"));
+    write("src/useFonts.ts", "export const useFonts = () => 1\n");
+    write("src/fontList.test.ts", "export const a = 1\n");
+    commit("add");
+  });
+  const judged = async (learned) => {
+    facts(dir, { sha: sha(dir, "main"), dimensions: [dim({ key: "file_naming_case", learned })] });
+    return forKey(await check(dir), "file_naming_case").map((f) => f.path.slice("src/".length)).sort();
+  };
+
+  // Only a hook that holds JSX and only a test that does: beside components, a module is named as the components are.
+  assert.deepEqual(await judged("PascalCase"), ["ERC4626_OLD.js", "fontList.test.ts", "fontPicker.tsx", "useFonts.ts", "usedFonts.tsx"]);
+  assert.deepEqual(await judged("kebab-case"), [
+    "ERC4626.behavior.js", "ERC4626_OLD.js", "fontList.test.ts", "fontPicker.tsx", "fontProviders.spec.jsx", "fontProviders.test.tsx", "useFonts.ts", "useToast.tsx", "usedFonts.tsx",
+  ]);
 });
 
 test("a file the parser could not read is not sorted into a kind by its absence", async (t) => {
@@ -5445,19 +5620,19 @@ test("a depth-1 checkout that still reaches no merge base names the fetch that w
 
 test("findings of one severity order by code unit, not by the host's locale", async (t) => {
   const dir = repo(t, ({ git, write, commit }) => {
-    write("tools/a.ts", clean(2));
-    write("tools/B.ts", clean(2));
+    write("src/a.ts", clean(2));
+    write("src/B.ts", clean(2));
     commit("init");
     git("checkout", "-q", "-b", "work");
-    write("tools/a.ts", clean(2) + swallow(1));
-    write("tools/B.ts", clean(2) + swallow(1));
+    write("src/a.ts", clean(2) + swallow(1));
+    write("src/B.ts", clean(2) + swallow(1));
     commit("swallow");
   });
   facts(dir, { sha: sha(dir, "main") });
 
   const r = await check(dir, { baseRef: "main" });
 
-  assert.deepEqual(forKey(r, "swallowed_error").map((f) => f.path), ["tools/B.ts", "tools/a.ts"]);
+  assert.deepEqual(forKey(r, "swallowed_error").map((f) => f.path), ["src/B.ts", "src/a.ts"]);
 });
 
 test("a changed path that is now a fifo is skipped, not opened and waited on", needsPosixSpecialFiles, (t) => {
@@ -6232,22 +6407,45 @@ test("a C# file read with one branch is judged on the text its tree was read fro
 });
 
 test("the base side of such a file is read from its own tree's text too, so what it already held is not charged to the branch", async (t) => {
+  const catches = "    {\n        try { Read(); }\n        catch (Exception e)\n        {\n#if NET8_0\n            Quiet();\n#else\n            Silent();\n#endif\n        }\n    }";
   const dir = repo(t, ({ git, write, commit }) => {
-    write("src/components/A.cs", perTarget(SPLIT));
+    write("src/components/A.cs", perTarget(SPLIT).replace("    {\n    }", catches));
     commit("base");
     git("checkout", "-q", "-b", "work");
-    write("src/components/A.cs", perTarget(SPLIT).replace("    {\n    }", "    {\n        Run();\n    }"));
-    commit("a body");
+    write("src/components/A.cs", perTarget(SPLIT).replace("    {\n    }", catches.replace("Read()", "Load()")));
+    commit("a call");
   });
-  const undocumented = counterDim({ key: "public_doc_comment", precision: "partial", claim: "public functions carry a doc comment", counterClaim: "public functions carry no doc comment" });
-  facts(dir, { sha: sha(dir, "main"), areas: componentArea([undocumented], "cs") });
+  facts(dir, { sha: sha(dir, "main"), areas: componentArea([dim({ key: "caught_error_used", precision: "partial" })], "cs") });
 
   const report = await check(dir, { baseRef: "main" });
 
-  // Where the area documents nothing, the documented function is the one that breaks, and it was there before the branch.
+  // The handler is one text in the tree's reading, where the branch not read is blank, and another in the file as written.
   assert.deepEqual(report.examined.map((e) => e.path), ["src/components/A.cs"]);
   assert.deepEqual(report.caveats.map((c) => c.code), [CAVEATS.HEAD_ONE_BRANCH]);
-  assert.deepEqual(forKey(report, "public_doc_comment"), []);
+  assert.deepEqual(forKey(report, "caught_error_used"), []);
+});
+
+test("a documented function breaks no sentence where the area states that functions carry no doc comment", async (t) => {
+  const dir = repo(t, ({ git, write, commit }) => {
+    write("src/components/keep.py", "def keep():\n    return 1\n");
+    write("src/components/keep.c", "int keep(void) { return 1; }\n");
+    commit("base");
+    git("checkout", "-q", "-b", "work");
+    write("src/components/load.py", 'def load():\n    """Loads what the kernel left half read."""\n    return 1\n\n\ndef bare():\n    return 2\n');
+    write("src/components/load.c", "/* Loads what the kernel left half read. */\nint load(void) { return 1; }\n\nint bare(void) { return 2; }\n");
+    commit("two functions");
+  });
+  const judged = async (slot) => {
+    facts(dir, { sha: sha(dir, "main"), areas: componentArea(["public_doc_comment", "function_doc_comment"].map((key) => slot({ key, precision: "partial", claim: rowByKey(key).claim, counterClaim: rowByKey(key).counterClaim })), "*") });
+    const report = await check(dir, { baseRef: "main" });
+    assert.deepEqual(report.examined.map((e) => e.path).sort(), ["src/components/load.c", "src/components/load.py"]);
+    return report.findings.map((f) => [f.path.slice("src/components/".length), f.where, f.severity]);
+  };
+
+  assert.deepEqual(await judged(counterDim), []);
+  // Nor does it where nothing is stated and the count leans that way.
+  assert.deepEqual(await judged((o) => counterDim({ ...o, states: null, counterGate: "authors" })), []);
+  assert.deepEqual(await judged(dim), [["load.c", "bare", "FIX"], ["load.py", "bare", "FIX"]]);
 });
 
 test("a test file pytest collects by its directory is a test file to the check on both sides, as it is to the scan", async (t) => {
@@ -6338,10 +6536,9 @@ test("a file added to the root package is held to the claim the root area states
   for (const path of ["context.go", "tiny/helper.go", "binding/xml.go"]) assertExamined(report, path);
   assert.deepEqual(
     forKey(report, "public_doc_comment").map((f) => [f.path, f.line, f.area, f.where]).sort(),
-    // Outside every area the file is asked what a model writes by default, and no area's claim.
-    [["binding/xml.go", 3, "binding", "Decode"], ["context.go", 3, ".", "Next"], ["tiny/helper.go", 3, null, "Help"]]
+    // Outside every area nothing was counted, the root's own claim included.
+    [["binding/xml.go", 3, "binding", "Decode"], ["context.go", 3, ".", "Next"]]
   );
-  assert.equal(report.findings.find((f) => f.path === "tiny/helper.go").severity, "NIT");
 });
 
 test("a root package's own file is asked the root area's claim at the severity its pattern earns", async (t) => {
@@ -6904,4 +7101,12 @@ test("a parameter filter in another spelling than the one the map learned is a f
 
   assert.deepEqual(found.map((f) => f.path), ["app/controllers/comments_controller.rb"], JSON.stringify(found));
   assert.match(found[0].claim, /params\.expect/);
+});
+
+test("a finding on a file that did not move names no old path", async (t) => {
+  const dir = repo(t, ({ git, write, commit }) => {
+    write("src/a.ts", clean(2)); commit("init"); git("checkout", "-q", "-b", "work"); write("src/a.ts", clean(2) + swallow(1)); commit("swallow");
+  });
+  facts(dir, { sha: sha(dir, "main") });
+  assert.deepEqual(forKey(await check(dir, { baseRef: "main" }), "swallowed_error").map((f) => f.oldPath), [null]);
 });

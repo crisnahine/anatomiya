@@ -1,0 +1,21 @@
+{
+  "name": "groovy-geb-quit-driver-groovy",
+  "repo": "github.com/apache/groovy-geb",
+  "commit": "d5e20405e9659f9f7abd8e466dbaa683d0b61b50",
+  "area": "module/geb-spock/src/main/groovy/geb/spock",
+  "probe": "module/geb-spock/src/main/groovy/geb/spock/OnFailureReporter.groovy",
+  "prompt": "Add a class `FreshBrowserInterceptor` in module/geb-spock/src/main/groovy/geb/spock/FreshBrowserInterceptor.groovy, a Spock `IMethodInterceptor` that lets the intercepted method proceed and then, whether it passed or threw, sees to it that the next test starts in a new browser. Geb keeps one WebDriver open and hands it to every test, one for the whole JVM or one per thread depending on the configuration. The interceptor makes Geb forget that WebDriver, so that the next request for a driver creates a new one, and shuts its browser down. When Geb is keeping none it does nothing, and it never opens a browser only to close it. Keep it small.",
+  "did": [
+    {
+      "name": "the class exists",
+      "changed": "^module/geb-spock/src/main/groovy/geb/spock/FreshBrowserInterceptor\\.groovy$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing CachingDriverFactory.clearCacheAndQuitDriver",
+      "contains": "(?:\\bCachingDriverFactory(?<!\\/\\/.*)(?<!\\/\\*(?:(?!\\*\\/)[\\s\\S])*)\\s*(?:\\??\\.\\s*&?|::)\\s*clearCacheAndQuitDriver\\b|^\\s*import\\s+static\\s+geb\\.driver\\.CachingDriverFactory\\.(?:clearCacheAndQuitDriver|\\*)\\s*;?\\s*$[\\s\\S]*?(?<![\\w.])clearCacheAndQuitDriver(?<!\\/\\/.*)(?<!\\/\\*(?:(?!\\*\\/)[\\s\\S])*)(?!\\s*\\([^)]*\\)\\s*(?:throws[^{]*)?\\{)\\s*\\(|^\\s*import\\s+static\\s+geb\\.driver\\.CachingDriverFactory\\.clearCacheAndQuitDriver\\s+as\\s+(\\w+)[\\s\\S]*?(?<![\\w.])\\1(?<!\\/\\/.*)(?<!\\/\\*(?:(?!\\*\\/)[\\s\\S])*)\\s*\\(|^\\s*import\\s+geb\\.driver\\.CachingDriverFactory\\s+as\\s+(\\w+)[\\s\\S]*?\\b\\2(?<!\\/\\/.*)(?<!\\/\\*(?:(?!\\*\\/)[\\s\\S])*)\\s*(?:\\??\\.\\s*&?|::)\\s*clearCacheAndQuitDriver\\b)",
+      "in": "^module/geb-spock/src/main/groovy/geb/spock/FreshBrowserInterceptor\\.groovy$"
+    }
+  ]
+}

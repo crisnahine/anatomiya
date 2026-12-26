@@ -1,0 +1,21 @@
+{
+  "name": "cowboy-router-compile-erlang",
+  "repo": "github.com/ninenines/cowboy",
+  "commit": "58363252df392d3b24fd680c01fd2994828a599f",
+  "area": "src",
+  "probe": "src/cowboy_handler.erl",
+  "prompt": "Add a module `cowboy_any_host` in src/cowboy_any_host.erl exporting one function, `env(Routes)`, that returns the `env` map for the protocol options of a listener serving the same paths on every host name. `Routes` is a list of `{PathMatch, Handler, InitialState}`, where `PathMatch` is a string or a binary such as \"/hats/[page/:number]\", or the atom `'_'` for any path. The map has one key, `dispatch`, and its value has the form an incoming request is matched against: the paths in the order given, each split on `/` into binary segments with empty ones dropped, so that a trailing slash makes no difference. A segment that starts with `:` is a binding, named by the atom after the colon, `[...]` stands for the rest of the path, and any other part in square brackets is optional, so that the path matches with it and without it. A path that does not start with a slash, or whose brackets do not balance, is an error. Keep it small.",
+  "did": [
+    {
+      "name": "the module exists",
+      "changed": "^src/cowboy_any_host\\.erl$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing cowboy_router:compile",
+      "contains": "(?:\\bcowboy_router\\s*:\\s*compile(?<!%.*)\\s*(?:\\(|\\/\\s*1\\b)|\\b(?:apply|spawn|spawn_link)\\s*\\(\\s*cowboy_router\\s*,\\s*compile(?<!%.*)\\s*,|^-import\\s*\\(\\s*cowboy_router\\s*,\\s*\\[[^\\]]*\\bcompile\\s*\\/\\s*1\\b[^\\]]*\\]\\s*\\)[\\s\\S]*?(?<![\\w:@?])compile(?<!%.*)\\s*(?:\\(|\\/\\s*1\\b))",
+      "in": "^src/cowboy_any_host\\.erl$"
+    }
+  ]
+}

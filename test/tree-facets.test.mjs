@@ -94,6 +94,7 @@ const REACHES = {
       { name: "User", stems: ["App/Models/User", "Models/User"] },
       { name: "Str", stems: ["App/Support/Str", "Support/Str"] },
       { name: "Arr", stems: ["App/Support/Arr", "Support/Arr"] },
+      { name: "foo", global: "foo", in: "App.helpers" },
       { name: "User::find", bare: "User", member: "find", stems: ["App/Models/User", "Models/User"] },
       { name: "Str::limit", bare: "Str", member: "limit", stems: ["App/Support/Str", "Support/Str"] },
     ],
@@ -107,7 +108,7 @@ const REACHES = {
       { name: "Base", type: "Base" },
       { name: "StringUtils.Truncate", bare: "StringUtils", member: "Truncate", type: "StringUtils" },
       // A call on a value reaches a repository's extension method of that name, if it declares one.
-      { name: "Trim", extension: "Trim" },
+      { name: "Trim", extension: "Trim", args: 0 },
       { name: "Foo", type: "Foo" },
     ],
     ["F", "X"],
@@ -464,7 +465,7 @@ const REACHES_UNIMPORTED = {
     "src/U.cs",
     "namespace Acme.Web;\nclass U { void F(string s) { s.Slug(); Name.Trim(); } }\n",
     [
-      { name: "Slug", extension: "Slug" },
+      { name: "Slug", extension: "Slug", args: 0 },
       { name: "Name.Trim", bare: "Name", member: "Trim", type: "Name" },
     ],
   ],
@@ -481,9 +482,31 @@ test("php: a file names the functions it defines outside any class, which a call
   assert.deepEqual(facets.globals, ["money"]);
 });
 
+test("php: a function in another of its file's namespaces carries that one, and the file's first is the file's", async () => {
+  const declares = async (src) => { const { namespace, globals } = await allFacetsOf("php", `<?php\n${src}\n`, "app/fn.php"); return [namespace, globals]; };
+  assert.deepEqual(await declares("namespace App { function own() {} }\nnamespace { function money() {} }"), ["App", ["\\money", "own"]]);
+  assert.deepEqual(await declares("namespace { function money() {} }\nnamespace App\\Web { function own() {} }"), ["App.Web", ["\\money", "own"]]);
+  assert.deepEqual(await declares("namespace App;\nfunction own() {}\nnamespace App\\Web;\nfunction far() {}"), ["App", ["App.Web\\far", "own"]]);
+});
+
 test("csharp: a file names the extension methods it declares, which a call on any value reaches", async () => {
   const facets = await allFacetsOf("csharp", "namespace Acme.Text;\npublic static class StringExt {\n  public static string Slug(this string s) => s;\n  public static string Plain(string s) => s;\n}\n", "src/StringExt.cs");
-  assert.deepEqual(facets.extensions, ["Slug"]);
+  assert.deepEqual(facets.extensions, { Slug: [[0, 0]] });
+});
+
+test("csharp: an extension method is listed with the fewest and the most arguments each overload takes", async () => {
+  const facets = await allFacetsOf("csharp", "static class E {\n  static int A(this T a, int b, int c = 3) => 0;\n  static int A(this T a) => 0;\n  static int All(this T a, string first, params string[] rest) => 0;\n}\n", "src/E.cs");
+  assert.deepEqual(facets.extensions, { A: [[1, 2], [0, 0]], All: [[1, null]] });
+  const call = await allFacetsOf("csharp", "class C { void F() { x.A(1, c: 2); x.A(/* none */); y.Z.All(f => 1, g(1, 2), 3); } }\n", "src/C.cs");
+  assert.deepEqual(call.refs.map((r) => [r.extension, r.args]), [["A", 2], ["A", 0], ["All", 3]]);
+});
+
+test("csharp: a type is named wherever a declaration, a cast or a type argument writes it", async () => {
+  const src =
+    "namespace App;\nclass A : Base<Held>, IThing {\n  Field? _f; Item[] _items; Dictionary<string, List<Inner?>> _map;\n" +
+    "  Made? Make(Taken t, params Rest[] rest) { Local v = (Cast)t; try { } catch (Caught e) { } return new Built(); }\n  (First a, int b) Pair { get; }\n}\n";
+  const facets = await allFacetsOf("csharp", src, "src/A.cs");
+  assert.deepEqual(facets.refs.filter((r) => r.type).map((r) => r.name), ["Base", "IThing", "Held", "Field", "Item", "Dictionary", "List", "Inner", "Made", "Taken", "Rest", "Local", "Cast", "Caught", "Built", "First"]);
 });
 
 test("csharp: a global using opens its namespace for the project, and is kept apart from the file's own", async () => {
@@ -501,9 +524,19 @@ test("csharp: a call on this or base is the class's own, and no extension method
   assert.deepEqual(facets.refs.filter((r) => r.extension).map((r) => r.name), ["Slug"]);
 });
 
-test("php: a function called by its namespaced name is the function of that name", async () => {
-  const facets = await allFacetsOf("php", "<?php\necho \\App\\Support\\money(2);\n", "app/a.php");
-  assert.deepEqual(facets.refs, [{ name: "money", global: "money" }]);
+test("php: a function called or imported by its namespaced name carries the namespace", async () => {
+  const refsOf = async (src) => (await allFacetsOf("php", `<?php\n${src}\n`, "app/a.php")).refs;
+  const money = { name: "money", global: "money", in: "App.Support" };
+  assert.deepEqual(await refsOf("echo \\App\\Support\\money(2);"), [money]);
+  assert.deepEqual(await refsOf("use function App\\Support\\money;\necho money(2);"), [money]);
+  assert.deepEqual(await refsOf("use function App\\Support\\{money as cash};\necho cash(2);"), [money]);
+  assert.deepEqual(await refsOf("use App\\Support\\{function money, const RATE};\necho money(2);"), [money]);
+  assert.deepEqual(await refsOf("echo \\strlen('a');"), [{ name: "strlen", global: "strlen", in: "" }]);
+  // An import says which namespace a name's first part is, by another name too, and not where the name starts at the root.
+  const called = async (src) => (await refsOf(src)).filter((r) => r.global);
+  assert.deepEqual(await called("use App\\Support as S;\necho S\\money(2);"), [money]);
+  assert.deepEqual(await called("use App\\Support;\necho Support\\money(2);"), [money]);
+  assert.deepEqual(await called("use App\\Support as S;\necho \\S\\money(2);"), [{ ...money, in: "S" }]);
 });
 
 test("java: a class named bare is first looked for in the file's own package, before a wildcard's", async () => {

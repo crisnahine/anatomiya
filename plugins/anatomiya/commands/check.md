@@ -1,5 +1,6 @@
 ---
 description: Check this branch against what the repository already does, before anyone reviews it
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs" check *)
 ---
 
 Run the check and report what it found.
@@ -29,8 +30,9 @@ Run the check and report what it found.
      names the companion the branch did not touch: an edit to a named file, or a new file of a kind
    - the NIT count, listed one by one only if the user asks. A NIT on a slot the map left unstated
      prints that area's count line, which is a count and not a rule the site broke
-   - every `note:` line it printed, and the capped-severity line above them: no map on disk, no
-     merge base, a shallow clone, files read from the working tree rather than from a commit,
+   - every `note:` line it printed, and the capped-severity line above them: no map on disk, nothing
+     compared because HEAD is the commit the base names (so the zeros are no clean bill, and `--base` with
+     an earlier commit checks what is committed), no merge base, a shallow clone, files read from the working tree rather than from a commit,
      files it could not read or parse
    - any file in `.claude/rules/` this tool did not write, and any carrying our frontmatter that
      the map on disk does not name, since both reach the agent on every turn, and which of those the
@@ -50,9 +52,9 @@ Run the check and report what it found.
    HEAD rather than a pin, when no one area file carries the claim, or when the branch touches more
    than 40 files. Each finding's reason line says which cap applied.
 
-4. **Do not open the generated files with the Read tool.** Reading a context file permanently
-   suppresses its automatic injection for the rest of the session, which turns the map off for the
-   session that is using it. Use `cat` or `head` through Bash if you need to show one.
+4. **Do not open the generated files with the Read tool, or with a bare `cat` or `head`.** Claude Code
+   counts each as a read of that file, and one it has read it no longer loads by itself, which turns the
+   map off for the session that is using it. To show one, pipe it: `cat <file> | head -400`.
 
 5. Report what the check found as it found it: do not leave a finding out, and do not change a site
    to get past a rule; fix it or say why you left it. If a finding is wrong about the code, a predicate
@@ -75,10 +77,9 @@ If it says a parser engine is not installed, run the readiness probe:
 node "${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs" doctor
 ```
 
-For a node-hosted engine (`oxc`, or `tree-sitter` reported absent),
-`node "${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs" setup` installs it.
-Tell the user first that setup runs npm in the plugin's own directory, which is the only command
-here that installs anything. Any other engine carries its own remedy on its doctor line, and npm
+For a node-hosted engine (`oxc`, or `tree-sitter` reported absent), tell the user to type
+`/anatomiya:setup`, which only they can start: it runs npm in the plugin's own directory, and is the only
+command here that installs anything. Any other engine carries its own remedy on its doctor line, and npm
 cannot install an interpreter. A grammar file that did not load is the plugin's own file, so its
 remedy is to reinstall the plugin and setup does not help. Then run the check again.
 

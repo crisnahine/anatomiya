@@ -70,6 +70,20 @@ const OVERRIDES = new Set([
   // of it: the URL and the switch both decide what a trial runs with.
   "CLAUDE_CODE_CLIENT_DATA_URL",
   "CLAUDE_CODE_ALLOW_OTHER_MODELS",
+  // 2.1.358 ships as bytecode, so these are ruled on by their names and by the
+  // messages that carry them. The reuse check runs in a subagent, whose effort
+  // and model are as much the trial's as the session's own.
+  "CLAUDE_CODE_SUBAGENT_EFFORT",
+  "CLAUDE_CODE_SUBAGENT_NO_SMALL_MODELS",
+  "CLAUDE_CODE_WEB_SEARCH_MODEL",
+  "CLAUDE_CODE_SWITCH_MODELS",
+  "CLAUDE_CODE_HOST_HOLDS_MODEL",
+  "CLAUDE_CODE_MODEL_NOBODY_CHOSE",
+  "CLAUDE_CODE_CCR_EARLY_MODEL_CATALOG",
+  "CLAUDE_CODE_RUNNER_MODEL_BETAS",
+  "CLAUDE_CODE_TIMED_MODEL_HASHES",
+  "CLAUDE_CODE_THINKING_RESUMPTION",
+  "CLAUDE_CODE_DISABLE_REPLAYED_THINKING_PROBE",
 ]);
 
 /**

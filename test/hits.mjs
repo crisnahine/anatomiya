@@ -10,5 +10,9 @@ import { collectHits, fileContext } from "../plugins/anatomiya/lib/walk.mjs";
 export function hitsOf(row, program, extra = {}) {
   // Through the same context the bridges build, with the language the path spells where a test names none.
   const lang = extra.lang ?? (extra.rel ? language(extra.rel) : null);
-  return collectHits(program, [row], fileContext({ ...extra, lang }), { walker: walkFor(row), keepNode: true })[row.key] ?? [];
+  const threw = [];
+  const hits = collectHits(program, [row], fileContext({ ...extra, lang }), { walker: walkFor(row), keepNode: true, threw });
+  // The scan goes on without the row; a test that did would read a slip in the row as a source with no site.
+  if (threw.length > 0) throw new Error(`the row ${row.key} threw: ${threw[0][1]}`);
+  return hits[row.key] ?? [];
 }

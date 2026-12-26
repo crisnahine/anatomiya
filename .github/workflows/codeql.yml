@@ -40,9 +40,9 @@ jobs:
           # The suite builds its fixtures with `mkdtempSync`, which is the safe
           # way to make a temporary directory, and then hands those paths to the
           # code under test. Traced from the test into the reader, that reads as
-          # a temporary-file finding against shipped code that no longer names
-          # the temporary directory at all. Tests are not shipped and this scan
-          # is for what is.
+          # a temporary-file finding against shipped code that only opened the
+          # path it was handed. Tests are not shipped and this scan is for what
+          # is.
           config: |
             paths-ignore:
               - test/**

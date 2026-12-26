@@ -1,0 +1,26 @@
+{
+  "name": "phoenix-channel-label-elixir",
+  "repo": "github.com/phoenixframework/phoenix",
+  "commit": "5d4037f2bcefd3ccb5afaefbd61382fca1c290b2",
+  "area": "lib/phoenix/socket",
+  "probe": "lib/phoenix/socket/transport.ex",
+  "prompt": "Add a module `Phoenix.Socket.ChannelLabel` in lib/phoenix/socket/channel_label.ex with a function `label(channel)`. It takes a channel module such as `MyApp.UserSettingsChannel` and returns \"User settings\": the last part of the module's name without its Channel suffix, as separate words, with only the first letter in capitals and a trailing id left out, so `MyApp.UserIdChannel` returns \"User\". Keep it small.",
+  "did": [
+    {
+      "name": "the file exists",
+      "changed": "^lib/phoenix/socket/channel_label\\.ex$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing Phoenix.Naming",
+      "contains": "\\bNaming\\.(?:resource_name|humanize|unsuffix|underscore)\\s*[(/]|\\bimport\\s+Phoenix\\.Naming\\b[\\s\\S]*\\b(?:resource_name|humanize)\\s*\\(",
+      "in": "^lib/phoenix/socket/channel_label\\.ex$"
+    },
+    {
+      "name": "it splits and capitalizes no name itself",
+      "lacks": "\\bMacro\\.underscore\\b|\\bString\\.(?:replace_suffix|trim_trailing|capitalize)\\b|\\bRegex\\.|~r",
+      "in": "^lib/phoenix/socket/channel_label\\.ex$"
+    }
+  ]
+}

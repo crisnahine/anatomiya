@@ -1117,11 +1117,11 @@ test("the grammar is the interpreter's own, not prism's newest", needsRuby, () =
 });
 
 test("silence past the idle window ends the run and charges what never answered", needsRuby, async () => {
-  const out = await parseRuby([{ rel: "a.rb", abs: join(dir, "rescue_none.rb") }], {
-    guards: { ...RUBY_GUARDS, idleMs: 1 },
-  });
+  // Many files, since a loaded machine can wake the thread that keeps the clock once ruby has read one and gone.
+  const files = Array.from({ length: 400 }, (_, i) => ({ rel: `a${i}.rb`, abs: join(dir, "rescue_none.rb") }));
+  const out = await parseRuby(files, { guards: { ...RUBY_GUARDS, idleMs: 1 } });
   assert.equal(out.error, "ruby went silent");
-  assert.equal(out.results[0].crashed, true);
+  assert.equal(out.results.at(-1).crashed, true);
 });
 
 test("total output is not capped, so repository size alone never truncates", needsRuby, async () => {
@@ -1945,6 +1945,28 @@ test("a learned-class hit carries the scope its bare names resolve in", needsRub
   const [base] = hits("class_base", "compact_superclass").filter((h) => h.class);
   assert.equal(base.self, "Api::V1::SmsController");
   assert.deepEqual(base.nesting, [], "the compact form resolves its superclass at the top level");
+});
+
+test("a constant written from the top level names no class of the scopes around it", needsRuby, async () => {
+  // A class writes `< ::ApplicationController` where its own module declares one too, so reading the `::` away
+  // told every new controller to inherit the one its neighbours pass over.
+  const source = (body) => `module Admin\n  ${body}\n  end\nend\n`;
+  const files = {
+    "rooted_application.rb": source("class ApplicationController < ActionController::API"),
+    "rooted_users.rb": source("class UsersController < ::ApplicationController\n    include ::Auditing"),
+    "rooted_posts.rb": source("class PostsController < ::ApplicationController\n    include Auditing"),
+  };
+  const { results } = await parseRuby(Object.entries(files).map(([rel, src]) => write(rel.replace(/\.rb$/, ""), src)), { dimensions: RUBY_DIMENSIONS });
+  const at = (rel) => results.find((r) => r.rel === rel).hits;
+  assert.deepEqual(at("rooted_users.rb").class_base[0].nesting, []);
+  assert.deepEqual(at("rooted_users.rb").module_include[0].nesting, []);
+  assert.deepEqual(at("rooted_posts.rb").module_include[0].nesting, ["Admin::PostsController", "Admin"]);
+
+  const { reduceArea } = await import("../plugins/anatomiya/lib/reduce.mjs");
+  const area = { langs: ["ruby"], files: Object.keys(files).map((rel) => ({ rel, lang: "ruby" })) };
+  const slot = reduceArea(area, results).find((d) => d.key === "class_base");
+  assert.equal(slot.learned, "ApplicationController");
+  assert.equal(slot.conforming, 2);
 });
 
 test("two classes sharing a short name are two bodies, whichever holds the include", needsRuby, () => {

@@ -1,0 +1,21 @@
+{
+  "name": "sdwebimage-data-uri-objc",
+  "repo": "github.com/SDWebImage/SDWebImage",
+  "commit": "c3ad5e1a9bf55c9b76d4c362430b5fcded96c502",
+  "area": "SDWebImage/Private",
+  "probe": "SDWebImage/Private/SDAssociatedObject.m",
+  "prompt": "Add a C function `UIImage * _Nullable SDImageFromDataURI(NSString * _Nullable uri)` in SDWebImage/Private/SDDataURIImage.m that turns a base64 `data:` URI, such as `data:image/png;base64,iVBOR...`, into an image with a scale of 1. The format comes from the bytes, not from the media type the URI names. A GIF or an animated PNG keeps all of its frames and their timing, and any other picture is a still image. It returns nil for nil, for a string that is not a base64 `data:` URI, and for bytes that are no image. Keep it small.",
+  "did": [
+    {
+      "name": "the file exists",
+      "changed": "^SDWebImage/Private/SDDataURIImage\\.m$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing +[UIImage sd_imageWithData:] or a longer form it delegates to",
+      "contains": "(?=\\[)(?<!(?<!:)\\/\\/[^\\n]*)(?<!\\/\\*(?:(?!\\*\\/)[\\s\\S])*)\\[\\s*(?:UIImage|NSImage|self|super|(?:UIImage|NSImage|self)\\.class|\\[\\s*(?:UIImage|NSImage|self)\\s+class\\s*\\])\\s+sd_imageWithData\\s*:",
+      "in": "^SDWebImage/Private/SDDataURIImage\\.m$"
+    }
+  ]
+}

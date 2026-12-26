@@ -1,0 +1,32 @@
+{
+  "name": "shiny-output-label-ts",
+  "repo": "github.com/rstudio/shiny",
+  "commit": "676ac33c43486af2a573e07fb48aa8bf2c3d61c0",
+  "area": "srcts/src/bindings/output",
+  "probe": "srcts/src/bindings/output/text.ts",
+  "prompt": "Add srcts/src/bindings/output/outputLabel.ts exporting `findOutputLabel(scope: HTMLElement, id: string): JQuery<HTMLElement>`, which returns the `label` elements inside `scope` whose `for` attribute is `id`. An id may hold characters that mean something in a selector, such as `.` or `:`. Keep it small.",
+  "did": [
+    {
+      "name": "the file exists",
+      "changed": "^srcts/src/bindings/output/outputLabel\\.ts$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing $escape",
+      "contains": "\\bimport\\s*\\{[^}]*\\$escape\\b[^}]*\\}\\s*from\\s*[\"'](?:\\.\\./)+utils(?:/index)?(?:\\.[jt]s)?[\"'][\\s\\S]*\\$escape\\s*\\(",
+      "in": "^srcts/src/bindings/output/outputLabel\\.ts$"
+    },
+    {
+      "name": "it escapes no selector itself",
+      "lacks": "\\bCSS\\s*\\.\\s*escape\\b|\\bescapeSelector\\b|\\.replace\\s*\\(",
+      "in": "^srcts/src/bindings/output/outputLabel\\.ts$"
+    },
+    {
+      "name": "its relative imports carry no extension",
+      "claim": "relative imports are written without the file extension",
+      "lacks": "\\bfrom\\s*[\"']\\.{1,2}/[^\"'\\n]*\\.(?:[cm]?[jt]sx?)[\"']",
+      "in": "^srcts/src/bindings/output/outputLabel\\.ts$"
+    }
+  ]
+}

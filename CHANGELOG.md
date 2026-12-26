@@ -7,16 +7,191 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+
+- A repository that ships its own `.git/config`, as a tarball can, could still have a command of its choosing run as you by
+  `check`, `pin` and the background refresh: a filter driver with an empty name or one that is not UTF-8, and on git 2.54 a hook
+  named in config. `check` and the end-of-turn check could also run one that a submodule's own config names. Every one is
+  closed, and so is the maintenance a fetch starts. 0.22.0 and older are affected (F5).
+- On a shallow or a partial clone, such a repository could have `check`'s fetch overwrite or append to a file of yours,
+  through a link it ships in `.git` or a cookie file it names. The fetch now writes the commit it asked for and nothing
+  else. 0.22.0 and older are affected (F5).
+
 ### Added
 
+- 274 more languages, from C, C++, Swift, Scala, Dart, Elixir and shell to COBOL, Terraform and Makefiles, are
+  read as text. They get the map, the layout, their tests, the code index, the notices and, a Makefile's or a justfile's targets
+  and Terraform's blocks excepted, the reuse check, with nothing to install: a fourth engine blanks their comments and strings and finds their
+  definitions by the words that declare them (B84). Compared with real parsers in twenty of them, with each
+  one's repositories pooled, it reads 0.969 precision or better and 0.984 recall or better on files the parser
+  accepts whole, a name counted once per file in Erlang, Elixir and Haskell; the others are not scored. The list is `docs/languages.md`.
+- Six rows for the twenty compared: how a file opens, header guards, function naming, `set -e`, base types and doc
+  comments (C75). The filename row speaks C, C++, Julia, Lua, Perl, R and shell (C76). No other
+  language read as text gets a claim about its style.
+- In Swift the reuse check asks about a new property that a block computes and a new subscript too, as it does
+  about a function. What a protocol requires, a property observer and a SwiftUI view's `body` and `previews`
+  ask nothing.
+- `/anatomiya:find`, `/anatomiya:check` and `/anatomiya:doctor` no longer ask for approval of the one read-only
+  command each runs (F31).
+- Claude can search the code index itself: on Claude Code 2.1.287 and later, a session in a mapped repository
+  has a `find` tool, so it can look for an existing function before it writes one, and the end-of-turn reuse
+  check's search runs with nobody asked, in a background subagent too, where its command was refused (F32).
+- The plugin carries an icon, for the listings that show one.
+- A Python or PHP repository whose functions are not named the way its language's guide says is told so: camelCase in
+  Python, snake_case for a PHP method. A repository that keeps the guide's case gets no line for it (C77).
+- `find` shows what a function's declaration says of it where the function has no doc of its own: the comment on a
+  C, C++ or Objective-C prototype, in an Ada or PL/SQL specification, or in an OCaml or F# signature. Over 25 public
+  repositories 8,431 more definitions have one. It also reads the shorthand of C's own string and memory functions
+  in a name, so `copy string safely` lists libuv's `uv__strscpy` first. On 125 questions about functions drawn at random
+  it put one more in the six hits shown (H63).
+- The overview asks for a search before new code is written (A128). Its evidence is a study outside this
+  repository, and it is not measured here yet.
+- A directory's file names the functions its files call from elsewhere in the repository, with the file each
+  is in: `functions files here call from elsewhere: _command_exists in lib/utilities.bash (16 files), ...`.
+  Eight at most, each called by three or more files there, in every language `find` answers in. In a file
+  already at its 40 lines it takes the place of the last count. Four readers checked names drawn at random from
+  104 repositories in 55 languages against the source: 346 of 370 were right, and rules added since stop seven
+  of the wrong ones (H64).
+- A directory in which nothing is counted, as in a language that is not scored, gets a file of its own where
+  one of those lines has something to say: kemal, in Crystal, has 3 where it had none (H65).
 - Each release carries the plugin's directory as the tagged commit holds it, lockfile included, as
   `anatomiya-<version>.tgz`, with its SHA-256, the Sigstore bundle and an in-toto provenance file the
   release workflow signs with its own identity; `gh attestation verify <tarball> --repo
   crisnahine/anatomiya` checks one (G23).
+- The end of a turn hands back the house rules the session's own new lines break: each as `path:line`, the
+  claim in the map's words and its count, ten at most, in the same one message the reuse check speaks in, with
+  the instruction to follow the claim or leave the line and say why (A131). It is `check`'s MUST-FIX and
+  nothing below it, by the same code, so a repository that was never pinned gets none. Over 7,339 merged
+  commits of 47 repositories it would have stopped 3, and 106 of 107 findings read by hand were right.
+- A scan run by hand says so where git shows the map as untracked: which patterns to add to the clone's exclude file,
+  and that a committed map is no longer refreshed. Nothing where git ignores the map or tracks it (A136).
+- The doctor says which version of the plugin this is, whether git is missing or older than 2.31, why the last background refresh
+  of this map failed and when, and that no refresh rewrites a map git tracks. `--version` prints the version alone (B23).
+- `check` says so where it compared nothing: HEAD is the commit its base names and nothing is uncommitted, which is where work
+  committed straight to a default branch leaves it. It names the way out, an earlier commit with `--base` (A139).
+- The overview names each submodule under "Not covered" (A140).
+- An option, `reuse_check`, on by default. Off, the end of a turn asks for no search for an existing function, and
+  everything else runs as before (A137).
+- A GitHub Actions job in the usage guide that works on a fresh checkout: the map and the pin at the merge base, then the
+  branch checked against them. The README says how to update the plugin, how to remove it and its files, and what it adds
+  in time.
 - A website, built from `site/` by `scripts/site.mjs` and deployed to GitHub Pages from `main` by
   `.github/workflows/pages.yml`: the README's examples and measured results, filled in at build time,
   and a live `find` that runs the plugin's own `find.mjs` in the browser over this repository's code
   index (G24).
+
+### Changed
+
+- The overview handed back in a session no longer says it was "re-read just now". It says whether it was counted at the
+  commit checked out now or at another one, which a committed map is once HEAD has moved (A24).
+- The tests line says when it knows only a few of the tests in a directory: `1 test file under regress` read as all of
+  tmux's, beside 416 scripts its makefile runs, and is followed now by `only 1 of 421 source files under regress was
+  recognised as a test` (H66).
+- A directory's `0 of 12 have a namesake test` is left out where a test in a language read as text may be
+  about one of those files, such as a Bats test named for one: the zero read as code nobody tests (H6).
+- A directory named `coverage` below a `src` or a `source` is source, as `build` below a `src` already was; a coverage
+  report is still left out (G9).
+- The end-of-turn check says "this added code" where no function was added, a one-line edit for one: it called every
+  change "these added functions" (A91).
+- The end-of-turn check no longer shows a red "Stop hook error": it is shown as what the hook says, costs half
+  the context, and the session closes on what you asked for, with a sentence at most on the check. It needs
+  Claude Code 2.1.163 or later; on an older one the end of a turn asks nothing (A132).
+- Claude is told to name the plugin's issue tracker only where it finds a line of the map wrong. In 24 of 80
+  sessions it ended on the tracker, mostly to say there was nothing to file (A127).
+- `/anatomiya:pin` and `/anatomiya:setup` are started by you and never by Claude, and neither takes a line of
+  Claude's context any more (E18).
+- The reuse check leaves code you wrote out word for word as it is, and names the existing function for you to
+  choose.
+- `check` collects every row's sites from a large file in one walk of its tree rather than one per row.
+- A refresh that finds the map current does less: gin's takes about 0.25 s of CPU time where it took 0.36 s.
+  The end of a turn in a session that has called no tool yet is answered without asking git.
+- A repository holding shell scripts, SQL, a Makefile or a Dockerfile beside its code has those files in its
+  map, so its areas and counts can move at the next scan. Where a file pinned before is now left out, `check`
+  reports `population-change` until the next pin.
+- `find` lists more of a JavaScript repository's functions: one given to an object, `res.redirect = function`, and one
+  handed to the call that wraps it, `forwardRef`, `memo` or a thunk's. Express goes from 82 definitions to 137, and
+  mastodon gains 270, 203 of them imported by other files (H60).
+- `find` keeps 100 characters of a doc's first sentence where it kept 60, and a Python docstring line that opens with a
+  Sphinx role no longer ends the sentence. The index grows 6% over 60 public repositories. An older version reading an index this
+  one wrote drops the definitions whose doc is longer than 60, until it scans again (H60).
+- A function's overloads take one line of `find`'s six, which says how many more there are: `+5 of this name` (H60).
+- One word typed to `find` that is a definition's whole name, in any casing, lists that definition first (H60).
+- A hook that breaks still answers an empty object and exits 0, and now writes why to stderr, which Claude Code's
+  debug log shows: a broken install read as a plugin with nothing to say.
+- The scan and the overview say of a file nothing could open that it could not be read, as `check` does, where they
+  said it could not be parsed.
+- `check` gives no NIT where the new code does what most of the directory does. A count no gate let state was
+  spoken for whichever side its sentence names, so 2,130 of the 4,126 NITs on 2,373 merged commits of 31 public
+  repositories went against the majority (C57).
+- `check` gives no NIT on a file in no area, or with no map at all, where nothing was counted: 700 of the 1,656 NITs left on
+  those commits were a default nobody had measured (C57).
+- Outside JavaScript and TypeScript a directory's file may still say its functions carry no doc comment, and `check`
+  no longer asks anybody to take one out: 27 of the 57 FIXes on those commits did, and none was right (C50, C75).
+- A named function, class or arrow const whose signature changed is the one the base held, not a new one (F24).
+- The notice before a new test no longer offers to leave the test out (H38).
+- What stops a command names the next step: `check` and `find` with no map name the scan to run, "not a git repository" gives the
+  directory's full path, a history walk an old git refuses names the version it needs, and the line for a missing prism says which
+  Rubies can install the gem.
+- A scan's line about a shallow clone names `git fetch --unshallow`.
+
+### Fixed
+
+- With a `/goal` running, or another hook that holds a turn open, the end-of-turn check asks about what was written after
+  its first ask. It said nothing there, or recorded a function as searched that no search had read (A91).
+- A subagent is no longer handed the overview on its first tool call where Claude Code already loaded it (A92).
+- A co-change claim stops being stated at the first addition that leaves its companion out: a directory's file, the
+  notice before a write and `check` went on asking for an edit the project had stopped making, "98 of the last 100"
+  beside it (D14).
+- `check` asks for no other name for `ERC4626.behavior.js`, a hook that holds JSX or a `.test.` file that does, in a
+  directory of PascalCase names (C48).
+- A React component written with `React.createElement`, and no JSX, is no longer held to the naming style of
+  functions (A131).
+- `non_null_assertion` counts no `!` in an index or a computed key, where `?.` does not compile (C21).
+- The reuse check no longer charges a session with a file another session saved while this one's commands ran,
+  in a turn where it sees a save in that checkout no command here spans (A129).
+- The end-of-turn check names what already exists near a JavaScript function whose parameters are written one to a line, one
+  that is generic or takes a callback, one given to an object and one handed to the call that wraps it. It named nothing for these
+  before. It also reads the names of C#'s `record struct`, `ref struct` and `file class`, and of Kotlin's
+  `expect`, `actual` and `external` classes and `fun interface` (A126).
+- The functions that check lists as closest to an added one no longer include types, or a function that shares only a verb
+  such as `get` or `create` with it (A126).
+- That check no longer asks about an import of a JSON module `with { type: "json" }`, or about a constant whose
+  type is written with strings.
+- An `.envrc` is refused like an `.env`.
+- `find` takes the `<` of a tag such as `</system-reminder>` out of what it prints, so a comment in a
+  repository cannot close or open such a tag in a session (H60).
+- An import path or an export's name that reads as a sentence is quoted in a directory's file, as a path is
+  (A114).
+- The plugin's commands have Claude show a file of the map through a pipe. They told it to use `cat` or
+  `head`, which Claude Code counts as a read since 2.1.293, and a file it has read it does not load again in
+  that session (A7).
+- A Java or Kotlin class under `src/main` is no test file, whatever its package is called (H48).
+- A repository whose packages each hold a file and a test of one name is scanned without asking every such test
+  about every such file: two thousand packages took 4.3 s of CPU time for it and take 0.1 s (H27).
+- More generated files are known by their first lines, twelve of them where it read ten: one that says in any
+  casing not to edit or modify the file, and what OpenAPI Generator, Swagger, SWIG and gRPC's plugins write. A
+  file you keep by hand is no longer left out for importing from `@generated/...`, or for a line that says an
+  assistant such as Copilot or Claude generated its code (G10).
+- A documentation site a tool built is no longer an area, and neither is a copy of somebody else's project:
+  `third_party`, `Pods`, or `deps` and its like where they hold a license of their own (G25).
+- A support file named `api.ts` under `tests/` no longer makes the map state a network rule: the row is asked of no test file and nothing
+  under a test tree (C14).
+- A namesake test is found where a Python suite names its directories `test_<dir>`, and where a JavaScript `index.js` is
+  tested under its directory's name (H50).
+- A Ruby base class written `Base`, `Field::Base` and `Admin::Field::Base` in one area is one class, in the map and in
+  `check` (C30).
+- The line of what is most imported counts a C# type a signature, a field or a type argument writes, credits
+  no C# extension method for a call a type's own method may answer, tells apart by its namespace a PHP
+  function two files declare, and takes no PHP built-in for the stub a test declares of it (H58). Two
+  definitions of one name in that line are told apart by their files' names (H61).
+- `find` lists what a tree-sitter grammar could place of a file it rejects, which was missing whole (B63).
+- A pin an older version took no longer turns a repository's claims into counts: files that version could not read were taken
+  for newer than the baseline. The background refresh takes the pin again at the same commit, once, where it takes pins at all:
+  on the tip of the remote's default branch, with nothing uncommitted. In a repository with no remote, one that commits its map, or
+  a checkout off the tip, run `/anatomiya:pin` by hand after updating; the scan says so where files are missing from the pin (A138).
+- A scan in a repository with no remote no longer promises a pin from the background refresh, which takes none there (A138).
+- A submodule is no longer counted as a file (A140).
+- A shallow clone made whole is scanned again by the next refresh, where the map went on saying its history was a window (A95).
 
 ## [0.22.0] - 2026-10-29
 

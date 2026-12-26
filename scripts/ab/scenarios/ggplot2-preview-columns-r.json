@@ -1,0 +1,21 @@
+{
+  "name": "ggplot2-preview-columns-r",
+  "repo": "github.com/tidyverse/ggplot2",
+  "commit": "58993d85fff07dcd5683647cf1575ab4b0ceb6f4",
+  "area": "data-raw",
+  "probe": "data-raw/mpg.R",
+  "prompt": "Add data-raw/preview.R defining a function `preview_columns(data, x, y)` for a quick look at a dataset before it is saved. It returns a plot, without drawing it, that shows the column named by the string `y` against the one named by the string `x` as points. `data` and the two columns are the plot's defaults, so a layer added to it later with `+` needs neither its own data nor its own mapping. `data` may also be something that is not a data frame but has rows and named columns, such as a matrix, and is then turned into a data frame; a value with neither, such as a character vector, is an error. Keep it small.",
+  "did": [
+    {
+      "name": "the script exists",
+      "changed": "^data-raw/preview\\.R$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing ggplot",
+      "contains": "(?<!^(?:[^\"'#\\n]|\"[^\"\\n]*\"|'[^'\\n]*')*#[^\\n]*)(?:(?<![\\w.])ggplot\\s*\\(|\\bdo\\.call\\(\\s*[\"']?(?:ggplot2::)?ggplot[\"']?\\s*,|%>%\\s*(?:ggplot2::)?ggplot(?![\\w.(]))",
+      "in": "^data-raw/preview\\.R$"
+    }
+  ]
+}

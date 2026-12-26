@@ -33,6 +33,9 @@ export const STORE_DIR = ".claude/anatomiya";
 /** The code index `find` reads, in the store. Here so the end-of-turn hook can ask whether it exists without loading the index. */
 export const INDEX_FILE = "index.json.gz";
 
+/** The tool Claude Code gives a session for that index, by the name it calls it (`hooks/register.mjs`). */
+export const FIND_TOOL = "mcp__anatomiya__find";
+
 /** What the refresh worker last did, relative to the repository root. */
 export const REFRESH_STATE = `${STORE_DIR}/refresh.json`;
 
@@ -495,14 +498,17 @@ export function trackedRulesDir(root) {
   return relative(base, onDisk).split(sep).join("/");
 }
 
+/** The ignore pattern for one target's files of the map, `dir` as git spells its directory. */
+export const excludeLine = (target, dir = target.dir) => `${dir}/${PREFIX}*${target.ext}`;
+
 // Everything a scan can leave in the working tree, so the one documented
 // exclude covers all of it. `settings.local.json` was on this list while the
 // scan installed its re-delivery hook there; the plugin declares that itself
 // now, and a scan takes the old entry out rather than writing one.
 export const EXCLUDE_LINES = [
-  `${RULES_DIR}/${PREFIX}*.md`,
+  excludeLine(TARGETS.claude),
   `${STORE_DIR}/`,
-  ...Object.values(TARGETS).filter((t) => !isClaude(t)).map((t) => `${t.dir}/${PREFIX}*${t.ext}`),
+  ...Object.values(TARGETS).filter((t) => !isClaude(t)).map((t) => excludeLine(t)),
 ];
 
 /**

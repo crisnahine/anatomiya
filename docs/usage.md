@@ -104,6 +104,16 @@ echo '.github/instructions/anatomiya-*.instructions.md' >> "$exclude"
 The last two lines match files that exist only when the Cursor and Copilot targets are turned on,
 and do nothing otherwise.
 
+A scan says which of them you need for as long as git shows the map as untracked, and nothing once git
+ignores the map or tracks it:
+
+```
+git shows this map as untracked: to keep it out of your commits, add `.claude/rules/anatomiya-*.md`, `.claude/anatomiya/` to .git/info/exclude, each on a line of its own; a map that is committed is no longer refreshed
+```
+
+It writes nothing there itself. A `git add -A` before that commits the map, and the background refresh leaves a
+committed map alone ([Staying current](#staying-current)).
+
 Where `.claude/rules` is a link to a shared directory, such as `.claude/rules -> ../agents/rules`, the
 map is written through it, and git sees those files only under the link's target. Name the target in
 the first line instead: `echo 'agents/rules/anatomiya-*.md' >> "$exclude"`.
@@ -144,19 +154,21 @@ The four exclude lines under [Install and first scan](#install-and-first-scan), 
 directory's target, cover everything a scan leaves behind: the first two on every scan, the last two
 only where a target is on.
 
-Four hooks are declared by the plugin, in its own `hooks/hooks.json`, so a scan adds nothing to your
+Five hooks are declared by the plugin, in its own `hooks/hooks.json`, so a scan adds nothing to your
 settings. Versions 0.2.4 through 0.2.6 did write a hook entry into `.claude/settings.local.json`,
 where the plugin path it names is never substituted and Claude Code refuses the hook by name on
 every prompt; a scan takes that entry out when it finds one, and leaves everything else in the file
-alone. What the four do:
+alone. What the five do:
 
 - **The refresh** keeps the map current, and is described under [Staying current](#staying-current).
 - **The echo** hands the overview back after a prompt or a tool call when no copy of that same map
   sits in the last 192 KiB of what the model reads, about 30k tokens at the 6.57 bytes per token A92
   measured, with no compaction since
   (A92). A long session gets it again about every 30k tokens, and a session's first prompt gets one
-  beside the copy Claude Code loaded from the rules file, which the echo cannot see since that copy
-  is not in the transcript it reads.
+  beside the copy Claude Code loads from the rules file, since that copy is not in the transcript yet.
+  A subagent's transcript opens on it, so a subagent is not handed a second one. Each copy names the checkout it was
+  counted from, and says whether that was at the commit checked out now or at another one, as a committed map's is once
+  HEAD has moved. Where that is not on record, or the last refresh failed, it says neither.
 - **The notice** runs before a `Write`, an `Edit` or a `NotebookEdit`, and speaks only for a path
   nothing is at yet: where a test is going into a directory whose kind of file has no test of its
   own anywhere, or where the file is of a kind this repository's history adds together with another
@@ -164,20 +176,37 @@ alone. What the four do:
   changes that added one.`). It is silent on every other write, which is nearly all of them. It
   informs and never refuses. `check` asks the same questions of a whole branch, as
   `test_precedent` and `cochange`.
-- **The reuse check** runs when a turn ends, and only after a turn that added source code or view template code: it asks,
+- **The reuse check** runs when a turn ends, on Claude Code 2.1.163 or later, and only after a turn that added source code or view template code: it asks,
   once per change, for one subagent to look for an existing function the new code could call
   instead, and a session with no subagent tool to run that search itself. A migration, a schema dump
   such as `db/schema.rb`, a generated file, and a file whose added lines hold nothing a function
-  could be written with are not asked about. It reads ten languages, the script blocks and computing
+  could be written with are not asked about. It reads every language the scan does, the script blocks and computing
   markup of Vue and Svelte components, and ERB, EJS, HAML, Slim, Blade, Razor, Jinja, Twig, Nunjucks and Go template views: JavaScript, TypeScript and Ruby by a rule over their lines, and Python, PHP, Go, Java, C#, Rust and Kotlin by the file's tree,
   where an added comment, import or name bound to a literal asks nothing and any other added line
-  asks. A file counts as the turn's work only when it was last written during one of the session's
-  own tool calls, so a file another session or an editor saved in between is not asked about.
-  Where the scan wrote a code index, the subagent is handed `find` to search it, with the full path
-  of the plugin's own binary, and greps only for code making the same calls.
-- **The code index** is not a hook: the scan writes it and `/anatomiya:find` reads it. It holds every
+  asks. In a language read as text only an added function, method or class asks, a C struct, a Swift subscript and a Swift property that a block computes among them, or a module in a
+  hardware language or OpenSCAD, and a target of a Makefile or a justfile never does. A file counts as the turn's work only when one of the session's own calls wrote it: a call that names
+  its file answers for that file, and any other for what was saved while it ran, unless something else is
+  saving in the same checkout.
+  Where the scan wrote a code index, the subagent is handed the `find` tool to search it, or the full path
+  of the plugin's own binary where it has no such tool, and greps only for code making the same calls.
+  The plugin's `reuse_check` option turns this search off and nothing else. It is on by default, a row in `/config`, and
+  kept in your own settings, so it holds in every repository. `/anatomiya:doctor` says when it is off.
+- **The style check** runs in the same hook, over the source lines the session just wrote and the names it gave new files: where one breaks a
+  claim the map states and every counted site in the pinned baseline follows, it is handed back as
+  `path:line`, the claim and its count, ten at most, with one instruction, to follow the claim or leave
+  the line and tell you why. It says what `/anatomiya:check` says at MUST-FIX and nothing less certain, so a
+  repository that was never pinned gets none. It never names a line that was there before the turn, a
+  migration, a schema dump or a generated file. It shares one message with the reuse check, asks
+  for no subagent, and the next stop tells you in one line what was judged and what still breaks a claim.
+  Uncommitted edits you had in a file before the session changed it too read as the session's.
+- **The approval** answers for one tool, the plugin's own `find` (below), so it runs without asking you. A rule of
+  yours that asks about or denies `mcp__anatomiya__find` still wins, and in `dontAsk` mode it is refused unless you allow it.
+- **The code index** is not a hook: the scan writes it and `/anatomiya:find` reads it, and so does the
+  `find` tool that Claude Code 2.1.287 and later gives a session in a mapped repository, to look before it
+  writes. It holds every
   function, method, class and type the scan read, in every source language above (a view template is not indexed), with its line, the class
-  it sits in, its parameters, the first sentence of its doc and how many other files import it. A
+  it sits in, its parameters, the first sentence of its doc, or of its declaration's in a header or a
+  specification where it has none, cut at 100 characters, and how many other files import it. A
   linked worktree reads its main checkout's, and the refresh writes it again with the map.
 
 > [!NOTE]
@@ -192,7 +221,8 @@ session, and whenever HEAD moves (a checkout, a commit, a pull, a merge, a reset
 a background refresh that rescans only when something the map depends on changed: the commit, the
 tracked files and what is staged, the pin, this plugin's version, whether the repository holds
 packages, which root config the type checker reads (`tsconfig.json`, `tsconfig.base.json` or
-neither), or where `typescript` resolves and at what version. It watches the reflog, or, where there is none, the reftable backend's table
+neither), where `typescript` resolves and at what version, or whether the clone is shallow, so the history
+`git fetch --unshallow` brings is counted by the next refresh. It watches the reflog, or, where there is none, the reftable backend's table
 list or the index, so a repository created without a reflog or on reftable refreshes on every move
 too. The hook returns at once and the scan runs detached, so nothing waits on it. Each rescan
 decides on its own whether to run the type checker, the same way `/anatomiya:scan` does, with one
@@ -209,24 +239,23 @@ or a missing write permission, is tried again each half hour for as long as it s
 by hand prints why and ends that retry until the checkout moves. A committed map's `.claude/anatomiya/layout.json` comes along but does
 nothing after a clone: it names the committing checkout's record file, so the hooks read the record.
 
-A map written by 0.14.0 or earlier is rewritten by the first scan or refresh of 0.15.0. Its record
-always differs, and its overview or area files did on 24 of 60 measured repositories. A committed
-map is not refreshed, so scan it by hand and commit the result. Expect:
+A map written by 0.22.0 or earlier is rewritten by the first scan or refresh of 0.23.0. Of 30 public repositories whose
+map had areas already, most of them picked for a language only the newer version reads, every map changed, 26 gained
+areas and 8 lost some. A committed map is not refreshed, so scan it by hand and commit the result; until then the copy a
+session is handed says it was counted at another commit than the one checked out. Expect:
 
-- fewer test files where a `__tests__` directory, or a test tree that mirrors the source, holds
-  fixtures, helpers, mocks or configs: a file there that exports something is no test, and neither
-  is a Ruby file there that declares no case;
-- a smaller sibling-module count beside a root's components, which counts only the files a test
-  could be written for;
-- more test files where tests are named by a dotted kind, `.unittest.`, `.integrationTest.` and
-  five more;
-- a co-change block in an area file, counted in the claims line, where the repository's history
-  states one;
-- at the area ceiling, a few more areas, given back by areas that count nothing, and under a
-  pin 0.14.0 took, only once a pin is next taken;
-- a directory name that holds a space or a double quote printed in quotes.
+- areas for the directories of a language that is now read as text, and shell scripts, SQL, a Makefile or a Dockerfile
+  counted beside the code they sit with;
+- a line in a directory's file naming the functions its files call from elsewhere;
+- a small directory's files under a larger one, since the size a directory needs for a file of its own grows with the
+  number of files read;
+- no area for a documentation site a tool built, or for a copy of somebody else's project;
+- more namesake tests found, in a Python suite that names its directories `test_<dir>` and for a JavaScript `index.js`
+  tested under its directory's name;
+- one claim for a Ruby base class however its module is written;
+- the pin taken again once, at the commit it already names, as the end of this section says.
 
-The 0.15.0 section of [CHANGELOG.md](../CHANGELOG.md) has the counts, measured on 60 repositories.
+[CHANGELOG.md](../CHANGELOG.md) says what an older map changes in besides, version by version.
 
 A session started in the directory that holds your checkouts, which has no map of its own, refreshes
 and watches each mapped checkout directly below it, and the reuse check reads each one's change,
@@ -254,29 +283,32 @@ exists to keep from accepting its own work. Each automatic pin records what it a
 it moved from and to, and how many files entered and left the population) in
 `.claude/anatomiya/refresh.json`. In a fork workflow, where `origin` is your own fork, its default
 branch is what the pin follows, so review there is what makes it accepted. `/anatomiya:pin` is still
-there for a repository with no remote, or to accept a population by hand. A branch cut before the
-pin does not read the files the default branch added since as missing, and a linked worktree with no
-pin of its own reads its main checkout's.
+there for a repository with no remote, or to accept a population by hand.
+
+A pin lists the files the version that took it could read. After an update that reads more languages, a refresh takes
+the pin again at the commit it already names, once, on the same terms as any pin it takes. In a repository with no
+remote, or one that commits its map, run `/anatomiya:pin` by hand, and with a checkout off the tip do that or go back
+to the tip: until then the files of a new language count as newer than the baseline, so their claims print as counts,
+and the scan says how many there are. A branch cut before the pin does not read the files the default branch added
+since as missing, and a linked worktree with no pin of its own reads its main checkout's.
 
 ## What it prints
 
 A first run against [excalidraw](https://github.com/excalidraw/excalidraw) at `438d898`, a public
-React and TypeScript repository, on an 11-core Apple M3 Pro, with the root path shortened. anatomiya
-0.18.0 printed it:
+React and TypeScript repository, on an 11-core Apple M3 Pro, with the root path shortened:
 
 ```
-693 files, 38 areas, 1225ms, root /Users/me/code/excalidraw
-engines: oxc 0.155.0
-90 of 715 claims stated, 48 match the model default, the rest print as counts
-layout: 7 roots, 3 folded, tests: 96 of 98 test files under packages, 35 of 43 vitest under packages/excalidraw; roster lines: 14 areas with imports, 18 with reuse
+696 files, 38 areas, 1225ms, root /Users/me/code/excalidraw
+engines: oxc 0.155.0, lexical 1
+90 of 700 claims stated, 48 match the model default, the rest print as counts
+layout: 7 roots, 3 folded, tests: 96 of 98 test files under packages, 35 of 43 vitest under packages/excalidraw; roster lines: 14 areas with imports, 21 with reuse, 19 with calls elsewhere
 no baseline pinned: claims are measured against the current tree, and no finding can exceed FIX. Inside Claude Code the plugin's background refresh pins one when this checkout sits on the tip of origin's default branch with nothing uncommitted, or `/anatomiya:pin` takes one by hand
-15 files in no area: at the repository root, under the per-directory floor, or under a name no glob can spell
+17 files in no area: at the repository root, under the per-directory floor, or under a name no glob can spell
 wrote 39 files
 a running session gets the new overview on its next prompt or tool call, and a new session, a compaction or /clear loads the whole map
 ```
 
-The overview and the area file below are from that same run, so anyone can scan `438d898` and
-compare them line for line.
+The overview and the area file below are from that same run.
 
 ### The overview, loaded on every turn
 
@@ -293,10 +325,10 @@ generator: anatomiya
 Facts counted from this repository's own code, per directory.
 A claim states how many sites conform out of how many were eligible; "no convention" means the gate in parentheses stopped it, and its sites may still all agree.
 
-Read a file before editing it: these notes load when you read, not when you grep.
+Read a file before editing it: a directory's notes load when you open one of its files, not when you search across many.
 When unsure what this code does, read it, grep it, or run it instead of guessing, and say what you could not verify.
-When a change is asked for, follow what this repository already does and carry it through instead of stopping at a suggestion.
-Report your work as it happened: never a test, a read or a check you did not run, and never a site changed to get past a rule, which you fix or say why you left; where this map or the plugin that wrote it is wrong about the code, tell the user and ask whether to file it at github.com/crisnahine/anatomiya/issues.
+Before writing new code, search the repository for existing functions that already do what you need, and call them instead of writing your own. When a change is asked for, follow what this repository already does and carry it through instead of stopping at a suggestion.
+Report your work as it happened: never a test, a read or a check you did not run, and never a site changed to get past a rule, which you fix or say why you left; only where you find a line of this map to be wrong, tell the user which and ask whether to file it at github.com/crisnahine/anatomiya/issues, and say nothing of it otherwise.
 
 ## What lives where
 
@@ -308,8 +340,8 @@ Report your work as it happened: never a test, a read or a check you did not run
 
 ## Not covered
 
-- 15 source files sit in no area (at the repository root, under the per-directory floor, or under a name no glob can spell)
-- 122 files hold a language this map does not read (84 .scss, 33 .mdx, 3 .css, 2 .html); 128 configuration, data or prose files are counted by extension, and no row reads them (.json, .md, .yml); 2 files say a generator wrote them, so nothing here is counted from them
+- 17 source files sit in no area (at the repository root, under the per-directory floor, or under a name no glob can spell)
+- 122 files hold a language this map does not read (84 .scss, 33 .mdx, 3 .css, 2 .html); 128 configuration, data or prose files are counted by extension, and no row reads them (.json, .md, .yml); 2 files were written by a tool, so nothing here is counted from them
 - memory, GC and I/O behaviour: runtime only, nothing static to count; a string is read only as an import path, JSX text, a doc comment, a quoted object key, a few Rails arguments (migration options, table and column names and SQL, method names, a spec's subject) or the URL path a route declares in JavaScript, Ruby, Python, Java, C# or Rust; i18n keys, CSS classes, event names, messages, links and request paths are not
 
 Generated files: 39 under .claude/rules/anatomiya-*.md
@@ -317,13 +349,14 @@ Any other file there was not written by this tool.
 ```
 
 Not covered is the map saying where it is silent, so a silent map is not read as one that checked.
-A file in a language the map has no parser for, a template among them (`.erb`, `.hbs`, `.gjs`), is
-named by extension. So is a configuration, data or prose file, which is counted and which no row reads.
+A file in a language the map does not read, a template among them (`.erb`, `.hbs`, `.ejs`), is
+named by extension where the map knows the extension. So is a configuration, data or prose file, which is counted and which no row reads.
 The string clause is the same on every repository.
 
-Three lines in every overview's head carry no count: the one that says area files load on a read, the
-one that asks the agent to look rather than guess and to say what it could not check, and the one
-that asks it to follow what the repository already does and finish the change. The sentences under
+Four lines in every overview's head carry no count: the one that says area files load on a read, the
+one that asks the agent to look rather than guess and to say what it could not check, the one that asks it
+to search for an existing function before writing one, to follow what the repository already does and to finish
+the change, and the one that asks it to report its work as it happened. The sentences under
 "What lives where" are written from the counts above them and appear only where those counts are
 present. Each is a fixed sentence the plugin writes in every repository it maps, and each is listed
 with its source under [Limits](#limits).
@@ -343,8 +376,7 @@ from the same run; the section was first measured across the acceptance corpus i
 - excalidraw-app: 23 .tsx (JSX), 17 .ts and 10 other; 2 test files under tests; 1 vitest spec under tests; 1 of 20 has a namesake test; 19 sibling modules; 5 of 21 JSX files inline a helper
 - packages/common: 25 .ts, 3 .json and 3 other; 4 of 6 test files under tests; 1 vitest spec under src; 7 of 19 have a namesake test, 4 under packages/common/tests
 - packages/math: 25 .ts, 2 .json and 2 other; 9 test files under tests; 9 of 16 have a namesake test under packages/math/tests
-- examples: 10 .tsx (JSX), 7 .json and 21 other; 0 of 10 have a namesake test; 3 sibling modules; 0 of 9 JSX files inline a helper
-- and 4 more directories holding 133 files, 36 files in 11 directories too small for a line of their own, and 23 at the repository root
+- and 5 more directories holding 171 files, 36 files in 11 directories too small for a line of their own, and 23 at the repository root
 - tests: 96 of 98 test files under packages; 35 of 43 vitest under packages/excalidraw; 12 of 200 .tsx files under packages/excalidraw have a namesake test
 
 Match sibling test shape; skip tests where siblings have none.
@@ -385,6 +417,7 @@ possibly-absent values are read with ?., not asserted with !
   except "packages/element/tests/duplicate.test.tsx" (2 sites)
 
 most files here import: @excalidraw/excalidraw/tests/helpers/api (81%), @excalidraw/common (65%)
+functions files here call from elsewhere: pointFrom in packages/math/src/point.ts (10 files), arrayToMap in packages/common/src/utils.ts (9), mutateElement in packages/element/src/mutateElement.ts (5), reseed in packages/common/src/random.ts (5), getCloneByOrigId in packages/excalidraw/tests/test-utils.ts (3), getTextEditor in packages/excalidraw/tests/queries/dom.ts (3), isLinearElement in packages/element/src/typeChecks.ts (3), newElementWith in packages/element/src/mutateElement.ts (3)
 failure is returned, not thrown: no convention. 0 of 1 site (ratio)  (partial: some sites are not visible statically)
 module-level bindings are const: 59 of 59 sites (matches model default)
 async functions handle their own failures: no convention. 0 of 142 sites (ratio)  (partial: some sites are not visible statically)
@@ -401,7 +434,7 @@ files here that hold no JSX are named camelCase: no convention. 10 of 10 sites (
 
 Three directives out of fifteen counted, and four more that cleared every gate but are what the model
 writes unprompted, so they print as counts too. That ratio is normal and it is the design working: on
-this run 90 of 715 claims cleared the gates, and 48 of those match the model's default. The rest
+this run 90 of 700 claims cleared the gates, and 48 of those match the model's default. The rest
 print as one line of counts each, which is what a reader needs to tell "we have no convention here"
 from "the tool missed it".
 
@@ -439,11 +472,13 @@ clause.
 
 ## What it measures
 
-68 dimensions ship: 29 for JavaScript, 34 reachable in JSX, 28 for Ruby, and one more for
+75 dimensions ship: 29 for JavaScript, 34 reachable in JSX, 28 for Ruby, and one more for
 JavaScript and JSX that needs the type checker. A Vue or Svelte script
-block is asked most of the JavaScript ones: 25 for Vue, 25 for Svelte. Six are asked of the
-languages a tree-sitter grammar reads: 6 for Python, 5 for PHP, 2 for Go, 5 for Java, 5 for C#,
-3 for Rust, 4 for Kotlin. Each is one claim
+block is asked most of the JavaScript ones: 25 for Vue, 25 for Svelte. Seven are asked of the
+languages a tree-sitter grammar reads: 7 for Python, 6 for PHP, 2 for Go, 5 for Java, 5 for C#,
+3 for Rust, 4 for Kotlin. Six more are asked of the
+[languages read as text](languages.md), and the filename row speaks seven of them. Only the twenty whose
+reader was scored are asked any, each row where their repositories differ on it. Each is one claim
 about one area, with a precision marker where the predicate cannot see every site. Among them:
 
 - **Syntax habits**: error handling, `??` vs `||`, `?.` vs `!`, `import type`, hooks, handlers,
@@ -461,7 +496,7 @@ about one area, with a precision marker where the predicate cannot see every sit
   20,000 first-parent changes up to the pin where there is one. It reads history rather than code,
   so any language can get one, and it is no dimension: of 60 measured repositories, 9 state one, 25
   claims in all.
-- **The layout roster**: the "What lives where" section above, counted over every tracked file.
+- **The layout roster**: the "What lives where" section above, counted over every tracked file outside the directories no scan reads (`node_modules`, `vendor`, `dist`, fixtures and the like).
 - **Wrapper routing**: whether logging, HTTP and environment reads go through the repository's own
   module, offered only where the repository has adopted one.
 
@@ -476,15 +511,21 @@ agent's own output cannot raise the bar it is judged against. Gates and threshol
 | Command | What it does |
 |---|---|
 | `/anatomiya:scan` | Walks tracked source, counts every dimension per directory, applies the gates, rewrites the map, and reports what it could not cover: files in no area, files that failed to parse, files over the size cap, and any file in `.claude/rules/` it did not write. With `--targets cursor,copilot` it writes the same map for those tools too ([Other tools](#other-tools)). |
-| `/anatomiya:check` | Reports which stated conventions the branch broke, as MUST-FIX or FIX, and as a NIT where it goes against a count the map printed without stating a rule or, for a new test, where the run could not tell what the change added. It also reports a new file whose kind the history adds together with another change the branch does not make. The base side is the merge base; the side being judged is the working tree, so it answers before you commit. |
-| `/anatomiya:pin` | Accepts the current file population as the baseline the gates read, and prints which files enter and leave it. Without one, every claim is measured against the working tree and no finding can exceed FIX. |
-| `/anatomiya:find` | Lists the functions, classes and types the last scan indexed that best match some words, six at most, each with its parameters, `path:line`, how many other files import it and the first sentence of its doc. A name in any casing asks its words, and a rare word outweighs a common one. The end-of-turn reuse check hands the same command to its subagent. |
-| `/anatomiya:doctor` | Says whether each engine this parses with is installed, with the version it answered and, for one that is not ready, what to do about it. Run inside a mapped repository, it also says how many definitions the code index holds. Exits 0 either way. |
-| `/anatomiya:setup` | Installs the packages the two node-hosted engines load, in the plugin's own directory. The grammar files are not packages: they ship in the plugin, and a damaged one is fixed by reinstalling the plugin. The only command that installs anything or reaches a package registry, and no other one runs it. On Windows it prints the command to run by hand. |
+| `/anatomiya:check` | Reports which stated conventions the branch broke, as MUST-FIX or FIX, and as a NIT where it goes against what most sites do by a count the map printed without stating a rule or, for a new test, where the run could not tell what the change added. It also reports a new file whose kind the history adds together with another change the branch does not make. The base side is the merge base; the side being judged is the working tree, so it answers before you commit. |
+| `/anatomiya:pin` | Accepts the current file population as the baseline the gates read, and prints which files enter and leave it. Without one, every claim is measured against the working tree and no finding can exceed FIX. Only you can start it. |
+| `/anatomiya:find` | Lists the functions, classes and types the last scan indexed that best match some words, six at most, each with its parameters, `path:line`, how many other files import it and the first sentence of its doc. Definitions of one name in one file, a function's overloads, take one line, which says how many more there are. A name in any casing asks its words, and a rare word outweighs a common one. The end-of-turn reuse check hands the same command to its subagent. |
+| `/anatomiya:doctor` | Says which version of the plugin this is, and whether Node, git and each engine this parses with are installed, with the version each answered and, for one that is not ready, what to do about it. Git older than 2.31 is named: no scan can say what ships together there. Run inside a mapped repository, it also says how many definitions the code index holds, when the last background refresh failed and why, and whether git tracks the map, which no refresh then rewrites. Exits 0 unless Node is too old to load the plugin. |
+| `/anatomiya:setup` | Installs the packages the two node-hosted engines load, in the plugin's own directory. The grammar files are not packages: they ship in the plugin, and a damaged one is fixed by reinstalling the plugin. The only command that installs anything or reaches a package registry, and no other one runs it. On Windows it prints the command to run by hand. Only you can start it. |
+
+`/anatomiya:find`, `/anatomiya:check` and `/anatomiya:doctor` only read, so each may run its own command
+without asking you. The other three write or install, and ask as any command does.
 
 The four that read a repository take `--format json`, which prints the same answer as a record
 rather than as lines, for a CI job or another tool to read. `check` also takes `--format github`,
-which prints one annotation per finding.
+which prints one annotation per finding ([In CI](#in-ci)).
+
+Outside JavaScript and TypeScript a doc comment somebody wrote is never a finding: where a directory's
+file says its functions carry none, that keeps a session from adding them, and `check` holds nobody to it.
 
 `check` blocks nothing. MUST-FIX means the baseline population held zero violations of that claim,
 so this branch is the first; for a co-change claim, that every one of the last changes that added
@@ -494,6 +535,59 @@ file in full, and a co-change finding also where the history was read from a bas
 rather than a pin, where no one area file carries the claim, or where the branch touches more than
 40 files. A clean run under a cap is a weaker signal rather than a clean bill. Each finding says
 which cap applied.
+
+### In CI
+
+A fresh checkout holds no map, and `check` with none finds nothing, so a job makes one first. This is the whole of
+one for GitHub Actions:
+
+```yaml
+name: anatomiya
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Install anatomiya
+        run: |
+          git clone --depth 1 https://github.com/crisnahine/anatomiya "$RUNNER_TEMP/anatomiya"
+          npm install --ignore-scripts --prefix "$RUNNER_TEMP/anatomiya"
+          echo "ANATOMIYA=$RUNNER_TEMP/anatomiya/plugins/anatomiya/bin/anatomiya.mjs" >> "$GITHUB_ENV"
+      - name: Count the base
+        run: |
+          git checkout --detach "$(git merge-base "origin/$GITHUB_BASE_REF" HEAD)"
+          node "$ANATOMIYA" pin .
+          node "$ANATOMIYA" scan .
+      - name: Judge the branch
+        run: |
+          git checkout --detach "$GITHUB_SHA"
+          node "$ANATOMIYA" check . --base "origin/$GITHUB_BASE_REF" --format github
+```
+
+The order matters. The map and the pin are taken at the merge base, which is code the team has accepted, and only then is
+the branch checked out and judged against them. Scanned on the branch, the branch's own code is in the counts it is
+judged by: tried on symfony/console with one new file of four functions that declare no return type, in a directory where 9 of 9
+do, the job above printed four FIX annotations, and a scan on the branch found no convention there and printed notices.
+Without `pin` nothing reaches MUST-FIX. `fetch-depth: 0` is what the merge base and the claims read off history
+need. With one new command there, which leaves the return type off `configure`, the last step printed:
+
+```
+::error file=Command/ReportCommand.php,line=10,title=functions declare what they return::all 132 baseline sites conform
+::notice::1 MUST-FIX, 0 FIX, 0 NIT
+```
+
+The job stays green whatever it finds: `check` exits non-zero only where it could not run. A repository with Ruby in it needs
+a `ruby/setup-ruby` step with Ruby 3.4 as well. One that commits its map needs neither `pin` nor `scan`, only the last command:
+the map in the checkout is what the branch is judged against, so a branch that scans again and commits the result is
+judged by its own counts.
 
 ## Other tools
 
@@ -600,7 +694,7 @@ directories, then name the targets again.
 
 What a Cursor or Copilot user gets is the map's files, and not the rest of this tool.
 
-**No hooks.** The four hooks are Claude Code's. In Cursor and Copilot nothing hands the overview
+**No hooks.** The five hooks are Claude Code's. In Cursor and Copilot nothing hands the overview
 back during a long run, nothing speaks before a test is written where none belongs, nothing asks
 about reuse when a turn ends, and nothing rescans. Those copies change when a Claude Code session's
 refresh, or a scan by hand, rewrites them. Each overview there says under its heading that the code
@@ -648,14 +742,16 @@ too long for the unix socket one fixture binds, fails the run rather than quietl
 
 The plugin is free. What a session pays is tokens, in three places:
 
-- The command listing, about 150 tokens on every session, which `claude plugin details
-  anatomiya@crisnahine` prints as its always-on cost.
+- The four commands Claude may start itself, about 110 tokens on every session (`claude plugin details
+  anatomiya@crisnahine` counts `pin` and `setup` too, which stand in no session's listing), and the `find` tool,
+  about 150, in a repository whose scan left a code index.
 - The overview, which Claude Code loads from `.claude/rules/` at the start of a session, and which the
-  echo hands back once 192 KiB of what the model reads, about 30k tokens, holds no copy of it. It was
-  2.3 to 3.4 KB on rubocop, forem, mastodon, discourse and excalidraw. A directory's own file loads
-  when the agent reads a file there, 0.5 to 2.3 KB at the median on the same five
-  ([docs/measurements/2026-10-25-readme-examples.md](measurements/2026-10-25-readme-examples.md)).
+  echo hands over with the first prompt and again once 192 KiB of what the model reads, about 30k tokens,
+  holds no copy of it. It is 2.2 to 3.8 KB over 79 public repositories, excalidraw's the largest. A directory's
+  own file loads when the agent reads a file there, 0.2 to 2.4 KB at the median of a repository's.
 - The reuse check, one subagent after each turn that added source code or view template code.
+- The style check, one more pass over the lines it names, and only in a turn that broke a claim: its
+  part of the message is about 430 bytes for one line and 170 for each more.
 
 Measured over eleven tasks and two models, 20 sessions per arm, the median session with the plugin
 cost 1.4 to 3.8 times as much as one without
@@ -663,6 +759,12 @@ cost 1.4 to 3.8 times as much as one without
 [the blind replication](measurements/2026-10-26-blind-replication.md)). The task
 the reuse check skips still cost 1.9 times as much on Opus 5.5, so the map and the other hooks cost
 something on their own.
+
+It takes longer too. Over the fourteen tasks run on 0.19.0
+([docs/measurements/2026-10-26-every-language.md](measurements/2026-10-26-every-language.md)), the median session with the
+plugin took about a minute longer (59 seconds on Opus 5.5 and 47 on Haiku 5.5, at the middle of the fourteen
+differences), and a turn that only pasted code took 122 s against 14 s. The runs shared a busy machine, and in three of
+the 28 the sessions without it took longer.
 
 ## Measuring it on your own repository
 
@@ -679,7 +781,8 @@ Each trial runs `claude -p` with a shell, in a temporary clone of your repositor
 environment. Run it where an agent with a shell on that code can do no harm: a container, or an
 account that holds no credentials beyond the model's. The result page and a record of every trial
 land under `docs/measurements/`; `--raw` keeps every written file as well, to score again later with
-`--from-raw`.
+`--from-raw`. `--line "<a sentence>"` tries one line of your own instructions in place of the plugin: that
+sentence goes in the repository's `CLAUDE.md`, or its `AGENTS.md` where it has only that, against nothing.
 
 ## Limits
 
@@ -690,32 +793,35 @@ writes a few fixed sentences in every repository it maps, each one listed here w
 
 | Where | The sentence | When | What it rests on |
 |---|---|---|---|
-| overview head | "Read a file before editing it: these notes load when you read, not when you grep." | always (Cursor and Copilot get their own wording) | how Claude Code attaches a `paths` rule, measured in `docs/research/when-a-hook-can-refresh-the-map.md` |
+| overview head | "Read a file before editing it: a directory's notes load when you open one of its files, not when you search across many." | always (Cursor and Copilot get their own wording) | how Claude Code attaches a `paths` rule, measured in `docs/research/when-a-hook-can-refresh-the-map.md` |
 | overview head | "When unsure what this code does, read it, grep it, or run it instead of guessing, and say what you could not verify." | always | vendor wording, measured on no repository here (`docs/research/one-line-that-stops-guessing.md`) |
+| overview head | "Before writing new code, search the repository for existing functions that already do what you need, and call them instead of writing your own." | always | one controlled study outside this repository: 238 of 239 Claude Code sessions reused a helper one module away with this line and 10 of 239 without it, on small synthetic Python repositories; not yet measured here on real ones (A128) |
 | overview head | "When a change is asked for, follow what this repository already does and carry it through instead of stopping at a suggestion." | always | Anthropic's `default_to_action` wording, measured on no repository here (`docs/research/one-line-that-finishes-in-house-style.md`). It asks the agent to act rather than suggest |
-| overview head | "Report your work as it happened: never a test, a read or a check you did not run, and never a site changed to get past a rule, which you fix or say why you left; where this map or the plugin that wrote it is wrong about the code, tell the user and ask whether to file it at github.com/crisnahine/anatomiya/issues." | always | this repository's own rule, measured on no repository; the tracker is where a defect the model reads first can go (A127) |
+| overview head | "Report your work as it happened: never a test, a read or a check you did not run, and never a site changed to get past a rule, which you fix or say why you left; only where you find a line of this map to be wrong, tell the user which and ask whether to file it at github.com/crisnahine/anatomiya/issues, and say nothing of it otherwise." | always | this repository's own rule, measured on no repository; the tracker is where a defect the model reads first can go (A127) |
 | What lives where | "Match sibling test shape; skip tests where siblings have none." | where the overview prints a tests line | one review of one repository (H13) |
 | What lives where | "Match directory granularity; don't extract into a sibling module what the directory's files inline." | where a root counts helpers | the same review (H13) |
 | What lives where | "An instruction to always write a test does not override a directory with no test precedent. Put the test where the siblings put theirs, or leave it out and say which rule you followed." | where the repository pairs tests with sources somewhere and one printed directory has none | a session in which a testing skill's rule won over the counts (H39, H47). It can win over your own instruction |
-| before a write | "Put it where the siblings put theirs, or leave it out and say which rule you followed." | a new test file in a directory with no test precedent | the same rows |
+| before a write | "Put it where the siblings put theirs and say which rule you followed." | a new test file in a directory with no test precedent | the same rows |
 | before a write | "Make those changes in the same change, or say why this file does not need them." | a new file of a kind the history ships with a companion | the co-change counts (C55, D14) |
 | end of a turn | asks one subagent for an existing function each added function duplicates, to call it and delete the copy | a turn that added source code or view template code | measured: 24 of 24 found on four hard cases, 3 of 12 with no hook (A91) |
+| end of a turn | "Change each of these lines to follow its claim, and rename the file where the claim is about its name. Where the change truly needs the other way, leave it as it is and tell the user why. Touch nothing else for this." | a turn whose new lines break a claim the pinned baseline never breaks | which lines it is said of was measured, it would have held back 3 of 7,339 merged commits, and 106 of 107 findings read by hand were right (A131). In a Python package of 108 camelCase functions, 8 of 8 Haiku 5.5 sessions wrote snake_case first and renamed it once told; in a C repository, a name the task had asked for was kept and reported |
 | every echo | "Where this and the code disagree, the code is right and the map is stale" | each time the echo hands the overview back | the map's own staleness (A24) |
 
-A team that wants different wording, or none, can turn the plugin off for a repository and keep the
-map, which is plain files in `.claude/rules/`.
+The search at the end of a turn has an option of its own, `reuse_check`. A team that wants other wording for the rest, or none, can
+turn the plugin off for a repository and keep the map, which is plain files in `.claude/rules/`.
 
 **The model-default table is dated.** A claim that clears every gate but matches what the model
 writes unprompted prints as a count rather than a directive (A15). Which claims match was measured on
-`claude-opus-5` on 2026-08-16, 12 to 30 samples per row for 24 of the 66 rows, and the rest are
+`claude-opus-5` on 2026-08-16, 12 to 30 samples per row for 24 of the 75 rows, and the rest are
 seeded unmeasured. A newer model can differ on any row, so the split between directives and counts
 is that engine's.
 
 **The map loads when the agent reads a file, and from 2.1.288 after it writes one.** A `paths` rule
-attaches on a Read tool call or an `@file` mention, and from Claude Code 2.1.288 on a Write or Edit
-too, once that call has landed. It does not load on grep, on glob, on `cat` through bash, or on a
+attaches on a Read tool call or an `@file` mention, from Claude Code 2.1.288 on a Write or Edit
+too, once that call has landed, and from 2.1.293 on a `cat`, `head`, `tail`, `sed -n` or `grep` of one file
+through Bash with no pipe. It does not load on a search of a directory, on glob, on a piped command, or on a
 notebook edit, and on an older build not on an edit with no prior read. From 2.1.288 an agent that
-greps its way to a line and edits it sees the area file only after the edit is made, and on an older
+searches its way to a line and edits it sees the area file only after the edit is made, and on an older
 build it never does; the overview, which has no `paths` key, is the one part that always loads
 first. That is a real ceiling on coverage, not a rough edge.
 
@@ -728,8 +834,8 @@ overview at the boundary and an area file on the next read that matches it.
 **A subagent gets the map, and where you started the session decides when.** Run at the mapped
 repository's root, the overview reaches a subagent on its first turn, before it reads anything: that
 is what five subagent transcripts here show. Run one directory up, with the repository as a
-subdirectory, nothing loads until a file under it is touched, so a subagent that only greps and
-`cat`s receives nothing at all. Same ceiling as above, one level worse, and it is the exploration
+subdirectory, nothing loads until a file under it is touched, so a subagent that only searches
+directories receives nothing at all. Same ceiling as above, one level worse, and it is the exploration
 phase of a fan-out that it costs. Started one directory up, the echo has nothing to deliver on the
 prompt either, since a prompt names no file, so the first batch of parallel tool calls into a mapped
 checkout carries the overview. It carries one copy between its calls where Claude Code gives the
@@ -751,45 +857,80 @@ preventable by a conventions map. Any claim that this finds bugs earlier is fals
 writes blocks a commit, a push, or a merge, and `check` reports rather than fails. If your linter
 already enforces a rule, the map restating it is waste, not defence in depth.
 
-**JavaScript, TypeScript and Ruby are read in depth, and seven more languages for one to three
-dimensions each.** Python, PHP, Go, Java, C#, Rust and Kotlin are read through the seven grammars the plugin
+**JavaScript, TypeScript and Ruby are read in depth, seven more languages for two to seven
+dimensions each, and 274 more languages as text.** Python, PHP, Go, Java, C#, Rust and Kotlin are read through the seven grammars the plugin
 carries. Each gets the layout section, its test files and namesake tests by the language's own
 naming, and the rows counted under [What it measures](#what-it-measures). A map of one of them
 mostly prints counts and states a claim only where a directory is consistent: a scan of fastapi
-states 1 of 82 claims, hugo 0 of 103, ktor 0 of 133 and tokio 14 of 33. A Go package that sits at the
+states 5 of 129 claims, hugo 1 of 137, ktor 1 of 368 and tokio 14 of 42. A Go package that sits at the
 repository root, which is how a Go library is laid out, is an area of its own, named `the repository
-root`, whose pattern (`/*.go`) matches the root's `.go` files and none below: gin's map has 4 areas,
-40 files in the root one, and its overview says `53 at the repository root` and `2 source files sit
+root`, whose pattern (`/*.go`) matches the root's `.go` files and none below: gin's map has 5 areas,
+40 files in the root one, and its overview says `53 at the repository root` and `3 source files sit
 in no area (at the repository root, under the per-directory floor, or under a name no glob can
 spell)`. No other language gets one. With `scan --targets cursor,copilot`, Cursor gets that area as
 `*.go`, and Copilot gets no file for it, since VS Code matches such a pattern at every depth: the
 Copilot overview says `1 area has no pattern GitHub Copilot can be given, so no file here covers it:
 the repository root.` None of the seven gets the
 type checker. Each gets the "most imported from here" line, read off its imports, a Go package's
-calls or a C# type's name (H58). The end-of-turn reuse check asks about all
+calls or a C# type's name (H58), and the line that names the functions its files call from elsewhere (H64). The end-of-turn reuse check asks about all
 seven, reading each changed file's tree in the hook's own process, and about a whole file it could
 not read, a missing grammar included. The notice before
 a test file is written, and the finding `check` reports for one, know a test by its language's naming in six of the seven. Neither says anything of a Go, Java,
 Kotlin or C# test that sits in the one place its language's tool reads it from. No `.rs` file is
-asked, since cargo collects by place and a Rust test has no name. A file of any other language is not read: "What lives where" counts it, and
-"Not covered" counts the ones whose extension it knows, `.c`, `.swift`, `.css` and `.sql` among them.
+asked, since cargo collects by place and a Rust test has no name.
 
-Each of the seven gets its test files and the layout section. None gets a row on how its identifiers
-are named, or an imports row. A row is asked of a language only where three measured repositories of
-it differ. For Java, C#, Rust and Kotlin each language's own parser was run in a container over the
+A file of one of [274 other languages](languages.md) is read as text. Its comments and strings are blanked by the
+language's own marks, and its definitions are found by the words that declare them, so it gets the layout, its
+test files, the code index and the reuse check, a target of a Makefile or a justfile and a Terraform block excepted. The twenty scored
+ones get a few rows as well; about the style of the others the map says nothing. In a language
+that is not scored a directory has a file of its own only where one of two lines has something to say, "most imported
+from here" or the functions its files call from elsewhere (H65); `find` answers for the rest. Text shows less than a parse does:
+
+- a function a macro writes is not seen, and a file holding a syntax error is read as far as its words go,
+  with nothing said about it
+- a C or C++ function documented on its declaration in a header counts as one with no doc comment in the row on
+  doc comments, though `find` shows that doc; `find` shows none where the header spells a type another way, where
+  one comment stands over several declarations, or where a VHDL package is in another file than its body; and a C
+  function that declares its parameters' types under its name, as C did before 1989, is not listed
+- a method of a type a Zig function returns is left out, as `fn List(comptime T: type) type` writes one, and
+  parameters written without parentheses, Clojure's, Tcl's and OCaml's `let inc a = a + 1`, are not shown
+- a name is matched to its definition by spelling and by the owners written ahead of it, so a name two files
+  define is credited to neither, unless one of them is a test. A method written inside its class and called on a
+  value is credited only where the value is spelled as the method's file or its class is, `cart.total()` for `cart.dart`. A second function of the same name with another number of
+  parameters, which Erlang and Elixir allow, is not listed beside the first. Checked in twelve repositories whose files spell the modules they
+  use, 0.89 to 1.00 of those uses are credited
+- twenty of these languages are scored against real parsers over 76 repositories, each at 0.96 precision or
+  better and 0.98 recall or better with its repositories pooled, over the definitions the reader sets out to list
+  (`docs/measurements/2026-12-26-every-other-language.md`). A name is counted once per file in Erlang, Elixir and
+  Haskell, a file the parser rejected is in no score, a single
+  repository can read lower, and the rules were written while looking at these ones
+- the others are read by a description of the language and are not scored. For some of the 274 languages read as text the comment and
+  string marks were checked against the language's own reference, and the rest rest on the tables of tools that
+  count or colour code
+- a language that shares an extension with one a parser reads is left to the parser, and an extension that is
+  mostly another format's is not read: `.mo` is usually a compiled translation, `.pkl` a Python pickle and `.res`
+  a compiled resource
+
+A language outside the list, a stylesheet, a template or a page of markup is not read: "What lives where" counts it, and "Not covered"
+counts the ones whose extension it knows, `.css`, `.html` and `.graphql` among them.
+
+Each of the seven gets its test files and the layout section. None gets an imports row, and only Python
+and PHP are asked how functions are named, and only where that is not the language's usual case. A row is
+asked of a language where three measured repositories of it differ, apart from four pairs the owner asks
+anyway (C71): handlers in Python, C# and Kotlin, and Kotlin's base class. For Java, C#, Rust and Kotlin each language's own parser was run in a container over the
 same three repositories: every file a grammar could not read in those four is one its compiler
 accepts, and no file a grammar read is one its compiler rejects
 (`docs/measurements/2026-10-08-reference-parsers.md`, `DECISIONS.md` B60, B63):
 
 | Language | A test file is | Rows asked | Measured or weighed, and not asked |
 |---|---|---|---|
-| Python | `test_*.py`, `*_test.py`, `conftest.py` | doc comments, return types, URL path words | handlers (1.0000 in all three); naming (0.99 to 1.00); imports (a default) |
-| PHP | `*Test.php` under a test tree | doc comments, return types, handlers | naming (1.00); imports (the language has no wildcard form) |
-| Go | `_test.go` | doc comments | naming (a name's case is its visibility); imports (a dot import is 1 of 9,863 lines) |
-| Java | `*Test`, `*Tests`, `*IT` under a test tree | doc comments, handlers, URL path words | naming (1.0000 in all three); imports (a default) |
-| C# | `*Tests`, `*Test` under a test tree | doc comments, URL path words | handlers (repositories differ by 0.10); naming (1.0000); imports (no wildcard form) |
-| Rust | a `.rs` file directly under a crate's `tests`; one holding a `#[test]` with a `tests` directory anywhere above it, or named `tests.rs` | doc comments, URL path words | naming (the compiler lints it); imports (repositories differ by 0.10) |
-| Kotlin | `*Test`, `*Tests`, `*IT` under a test tree | doc comments | handlers (repositories differ by 0.12); naming (0.95 to 1.00); imports (ktlint's default rule) |
+| Python | `test_*.py`, `*_test.py`, `conftest.py` | doc comments, return types, handlers, URL path words, the base class, logging, naming where it is not snake_case | imports (a default) |
+| PHP | `*Test.php` under a test tree | doc comments, return types, handlers, the base class, logging, a method's naming where it is not camelCase | imports (the language has no wildcard form) |
+| Go | `_test.go` | doc comments, logging | naming (a name's case is its visibility); imports (a dot import is 1 of 9,863 lines) |
+| Java | `*Test`, `*Tests`, `*IT` under a test tree | doc comments, handlers, URL path words, the base class, logging | naming (1.0000 in all three); imports (a default) |
+| C# | `*Tests`, `*Test` under a test tree | doc comments, handlers, URL path words, the base class, logging | naming (1.0000); imports (no wildcard form) |
+| Rust | a `.rs` file directly under a crate's `tests`; one holding a `#[test]` with a `tests` directory anywhere above it, or named `tests.rs` | doc comments, URL path words, logging | naming (the compiler lints it); imports (repositories differ by 0.10) |
+| Kotlin | `*Test`, `*Tests`, `*IT` under a test tree | doc comments, handlers, the base class, logging | naming (0.95 to 1.00); imports (ktlint's default rule) |
 
 The bar is one repository under 0.90 and a spread of 0.15. No filename claim is asked of any of the
 seven, for the same reason. The URL row is learned, so its bar is that the class differs between
@@ -797,7 +938,7 @@ repositories of one language: in Python netbox states kebab-case and healthcheck
 Java thingsboard states camelCase where dolphinscheduler holds kebab-case short of the evidence
 gate. PHP, Go and Kotlin get no URL row: a Laravel `routes/` directory folds into the root and gets
 no area, one measured Go repository holds 20 or more sites, and no Kotlin application does. The
-files of rows C50 to C54, C62 and H52 under `docs/decisions/` hold the numbers.
+files of rows C50 to C54, C62, C69 to C71, C77 and H52 under `docs/decisions/` hold the numbers.
 
 **A grammar reads less than its language.** A file a grammar cannot read is left out of every
 count, and the scan and the overview say how many there were: `82 files could not be read by this
@@ -808,7 +949,7 @@ old (a local named `in1`, `get(` on the line after a `val`). A C# file with `#if
 expression is read with the first branch of each conditional kept, and the scan counts those files
 too. A Python stub (`.pyi`) is not read.
 
-One of the 68 needs the type checker and is the only
+One of the 75 needs the type checker and is the only
 thing the type checker adds: `a call chain stays inside one type`. The scan runs the checker on its
 own when the optional `typescript` 5.x dependency is installed, the scanned repository's own
 dependencies are on disk inside it (a `node_modules` linked in from elsewhere is not read and counts
@@ -842,8 +983,8 @@ which components it renders. The overview says so for any repository that holds 
 `of 17 .vue and .svelte files only the script block is read, not the template`.
 
 **Small directories are not covered.** A directory needs `clamp(round(sqrt(N) / 6), 3, 8)` source
-files to be an area. On the excalidraw run above, 15 of 693 files sat in no area, and 208 of 2,468
-on the repository the overview comes from, and the overview says so on every scan. The 9 file-to-file obligations are the newest part: a repository that keeps its
+files to be an area. On the excalidraw run above, 17 of 696 files sat in no area, and 268 of 2,630
+on ktor, and the overview says so on every scan. The 9 file-to-file obligations are the newest part: a repository that keeps its
 companions somewhere unusual scores zero against a habit it plainly has, which is why the count of
 companions found elsewhere prints beside the ratio.
 

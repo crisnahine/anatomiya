@@ -657,6 +657,29 @@ test("an assertion in a position the grammar refuses an optional chain is not a 
   }
 });
 
+test("an index and a computed key are no site, since neither takes the undefined ?. hands it", () => {
+  // tsc --strict refuses the `?.` form of each, with TS2538 for an index and TS2464 for a computed key.
+  for (const src of [
+    `delete ids[hit!.id]`,
+    `const a = ids[hit!.id]`,
+    `const a = ids[hit!.id as string]`,
+    `const a = ids[(hit!.at())]`,
+    `const a = { [hit!.id]: true }`,
+    `const { [hit!.id]: a } = ids`,
+    `class A { [hit!.id] = 1 }`,
+    `const a = ids[hit?.id]`,
+    `const a = { [hit?.id]: true }`,
+    `const a = ids[hit!.box?.id]`,
+  ]) {
+    assert.deepEqual(hits("non_null_assertion", src), [], src);
+  }
+  // The object read by an index, and what a key holds, take one.
+  assert.deepEqual(counts("non_null_assertion", `const a = hit!.ids[0]`), { candidates: 1, conforming: 0 });
+  assert.deepEqual(counts("non_null_assertion", `const a = { [k]: hit!.id }`), { candidates: 1, conforming: 0 });
+  assert.deepEqual(counts("non_null_assertion", `const a = { [k]: hit?.id }`), { candidates: 1, conforming: 1 });
+  assert.deepEqual(counts("non_null_assertion", `const a = ids[at(hit!.id)]`), { candidates: 1, conforming: 0 });
+});
+
 test("every shape ?. really replaces is still a site", () => {
   for (const src of [
     `export function f(o?: any) { return o!.r }`,

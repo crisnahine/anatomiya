@@ -152,6 +152,12 @@ const TREE_SITTER_WORKER = fileURLToPath(new URL("./tree-sitter-worker.mjs", imp
 // tokens, which no quieter machine reads faster.
 const runTreeSitter = (files, options) => runPool(files, options, TREE_SITTER_WORKER, false);
 
+const LEXICAL_WORKER = fileURLToPath(new URL("./lexical-worker.mjs", import.meta.url));
+
+// The lexical rules crash nothing. They run in the pool for its clock, which bounds a pattern a file is
+// built to be slow for, and that time is the file's, so a kill is not retried.
+const runLexical = (files, options) => runPool(files, options, LEXICAL_WORKER, false);
+
 // prism is safe in-process, so it needs no pool; it runs in Ruby, so there is
 // a process boundary anyway and it is a streamed one (B4).
 async function runPrism(files, { withProgram, guards, frameworks }) {
@@ -174,7 +180,7 @@ async function runPrism(files, { withProgram, guards, frameworks }) {
 // reaches child_process, so a declaration names its engine and this map is
 // where the name becomes a call. A fourth language on an existing engine adds
 // no row here; a new engine adds one, deliberately visible.
-const ADAPTERS = { oxc: runOxc, prism: runPrism, "tree-sitter": runTreeSitter };
+const ADAPTERS = { oxc: runOxc, prism: runPrism, "tree-sitter": runTreeSitter, lexical: runLexical };
 
 // Batch order is the registry's, derived rather than trusted to the table
 // above: records insertion order feeds downstream ties, and a new engine

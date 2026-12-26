@@ -46,6 +46,15 @@ export const extOf = (rel) => {
 /** What a sentence calls a file's kind: its extension, or its whole name where it has none. */
 export const extOrName = (rel) => (extOf(rel).startsWith(".") ? extOf(rel) : baseOf(rel));
 
+/** Whether a file is a C or C++ header, whatever its extension says of which. */
+export const isHeader = (rel) => /\.(?:h|hh|hpp|hxx|hppm|h\+\+|inl|ipp|tpp|txx|tcc|cuh)$/i.test(rel);
+
+/** Whether a file is the signature of the one module beside it: `utils.mli` for `utils.ml`. */
+export const isSignature = (rel) => /\.(?:mli|rei|fsi)$/.test(rel);
+
+/** Whether a file declares names for another file to define: a C header, an Ada or PL/SQL specification, a Cython `.pxd`, or ML's signature. */
+export const declares = (rel) => isHeader(rel) || /\.(?:hrl|ads|pks|spc|tps|pxd)$/i.test(rel) || isSignature(rel);
+
 // The other half of that split: the name a namesake test is matched on.
 export const stemOf = (rel) => splitBase(baseOf(rel)).stem;
 

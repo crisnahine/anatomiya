@@ -1,0 +1,26 @@
+{
+  "name": "dio-refused-connection-dart",
+  "repo": "github.com/cfug/dio",
+  "commit": "4158b919231ecf4c4df305d5a07ced417385f2e0",
+  "area": "dio/test",
+  "probe": "dio/test/timeout_test.dart",
+  "prompt": "Add dio/test/refused_connection_test.dart with one test: a GET to a local port that nothing listens on fails with a `DioException` whose type is `connectionError`. Keep it small.",
+  "did": [
+    {
+      "name": "the file exists",
+      "changed": "^dio/test/refused_connection_test\\.dart$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls an existing DioException matcher",
+      "contains": "\\b(?:throws|matches)DioException(?:ConnectionError\\b|\\s*\\()",
+      "in": "^dio/test/refused_connection_test\\.dart$"
+    },
+    {
+      "name": "it writes no DioException matcher itself",
+      "lacks": "\\bisA<DioException>|\\bon\\s+DioException\\b|\\bthrowsA\\s*\\(\\s*predicate",
+      "in": "^dio/test/refused_connection_test\\.dart$"
+    }
+  ]
+}
