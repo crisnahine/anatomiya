@@ -1,6 +1,7 @@
 ---
 description: List the functions, classes and types this repository already has that match some words, before writing a new one
 argument-hint: <words>
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs" find *)
 ---
 
 Look the words up in the code index the last scan wrote, and report what it found.
@@ -19,6 +20,7 @@ Look the words up in the code index the last scan wrote, and report what it foun
 
 2. Report the lines it printed. Each hit is the name with its parameters, `path:line`, its kind
    and the class it belongs to, how many other files import it, and the first sentence of its doc.
+   `+5 of this name` says the file holds five more of that name, such as a function's overloads.
    More importers means more of the repository already depends on it.
 
 3. Read the file at the line of any hit that might do the job before deciding. The index is of

@@ -13,6 +13,9 @@
 import { ChildProcess, fork, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 
+// Windows has no process group to signal, and gives a detached child a console window.
+const LEADS_GROUP = process.platform !== "win32";
+
 /**
  * Start a child under the guards, and hand back what a caller reads it by.
  *
@@ -23,6 +26,8 @@ import { tmpdir } from "node:os";
  * first silence is its whole program build and every silence after it is a
  * stall. `spawner` stands in for `spawn` where the process is started on
  * another thread; the guards here hold whatever answers like a child.
+ * `family` is for a child that starts children of its own: killed alone, it
+ * leaves a parser stuck in a loop running with nobody left to stop it.
  */
 export function guardedChild({
   kind,
@@ -45,6 +50,7 @@ export function guardedChild({
   idleMs = null,
   onTimeout,
   spawner = spawn,
+  family = false,
 }) {
   // `text.length < undefined` is false, so an omitted cap keeps no stderr at
   // all and every death before the first answer loses the only copy of why.
@@ -55,7 +61,7 @@ export function guardedChild({
 
   const child =
     kind === "fork"
-      ? fork(modulePath, args, { cwd, env, execArgv, stdio })
+      ? fork(modulePath, args, { cwd, env, execArgv, stdio, detached: family && LEADS_GROUP })
       : spawner(command, args, { cwd, env, stdio });
 
   let text = "";
@@ -84,7 +90,7 @@ export function guardedChild({
     idle = null;
   };
 
-  const end = () => signalChild(child);
+  const end = () => signalChild(child, "SIGKILL", { family });
 
   const kill = (reason) => {
     killedBy = reason;
@@ -123,10 +129,21 @@ export function guardedChild({
  * it signals pid 0: the whole process group of whoever asked. What a `spawner`
  * hands back is no `ChildProcess`: it stands in for a child held elsewhere,
  * and sends its own.
+ *
+ * With `family`, everything the child started and left in its group is sent it
+ * too, whether or not the child itself is still there.
  */
-export function signalChild(child, signal = "SIGKILL") {
+export function signalChild(child, signal = "SIGKILL", { family = false } = {}) {
   if (!child || (child instanceof ChildProcess && !child.pid)) return false;
-  return child.kill(signal);
+  const led = family && LEADS_GROUP;
+  const [to, ...sent] = led ? [process, -child.pid, signal] : [child, signal];
+  try {
+    return to.kill(...sent);
+  } catch (err) {
+    // Nothing of the family is left to signal; macOS refuses a group whose last member is dead and not yet reaped.
+    if (led) return false;
+    throw err;
+  }
 }
 
 /**

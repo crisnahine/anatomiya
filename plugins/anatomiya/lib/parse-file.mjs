@@ -312,7 +312,7 @@ async function parseEmbedded(parse, source, rel, lang, { withProgram }) {
     },
   };
 
-  const facets = jsFacets({ program: tree.program, module: tree.module, source });
+  const facets = jsFacets({ program: tree.program, module: tree.module, source, component: true });
   facets.embedded = embeddedIn(lang);
   // The tag says so before any annotation does, and no extension can.
   facets.typed ||= blocks.some((b) => b.lang === "ts" || b.lang === "tsx");

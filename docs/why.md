@@ -110,8 +110,7 @@ the cop in its config and wrote the changelog entry without the map.
 Every row here is a design that was in a specification and got replaced because a probe contradicted
 it. The reference in the last column is the numbered decision in `DECISIONS.md`, and the Status in
 that row's file under `docs/decisions/` is what the code does today. The middle column is the
-decision the measurement forced, not a claim that it is built: three rows below are marked where the
-two differ.
+decision the measurement forced, and the F5 and F6 rows say what the code does where that is less.
 
 | Measured | Decision it forced | Ref |
 |---|---|---|
@@ -120,21 +119,21 @@ two differ.
 | `git blame` per file took 103s against 0.84s for one `git log` pass, agreed 99.6% to 100%, and one repository-wide formatter commit reassigned every line to the formatter | Authors come from a single `git log -M` pass, never from blame | D5 |
 | `oxc-parser` raised an uncatchable SIGSEGV from inside `parseSync` at nesting depth. A worker thread did not contain it, and no static pre-screen predicted it. The child-process pool also measured 8,463 to 10,563 files/sec against 3,058 in-process | Parsing runs in a pool of warm child processes | B2 |
 | `oxc` reports offsets in UTF-16 code units, `prism` in UTF-8 bytes, and 5.4% of real files are non-ASCII | Never index a disk buffer with a parser-reported offset; slice the same in-memory string the parser was handed | B5 |
-| Reading a context file with the Read tool permanently suppressed its automatic injection for that path, for the rest of the process | The plugin never opens its own output with Read; the commands use `cat` | A7 |
+| Reading a context file with the Read tool permanently suppressed its automatic injection for that path, for the rest of the process | The plugin never opens its own output with Read; the commands show it through a pipe, since Claude Code 2.1.293 counts a plain `cat` of a file as a read of it too | A7 |
 | A rewritten context file does not re-attach inside one context window, and the change notice truncates head and tail, so a mid-file edit reaches the model in neither copy | Generated files stay short, the echo hands a running session a changed overview on its next prompt or tool call, and the scan says what reaches that session | A6, A8, A92 |
 | A delivery is deduped against the context window, not latched for the session: over 12,500 sessions, 84 paths arrived twice, 46 of them with a compaction between. Of the twelve sessions that compacted after a delivery, nine took a path back | Nothing is built to re-deliver after a compaction, because the platform already does it; the gap that stands is the stretch between two rebuilds | A17 |
 | A fixed table of area roots put 41% of one real repository's source in no area, and split `scripts/lib` from its larger sibling `scripts/hooks` for no stateable reason | Any directory holding enough source is an area candidate | see `plugins/anatomiya/lib/areas.mjs` |
 | Scanning per area cost 3 to 4.4x for nothing | One whole-corpus pass, attributed to areas in the reducer | see `plugins/anatomiya/lib/scan.mjs` |
-| An 85-area index costs about 1.2k tokens, a 977-area index about 15.8k | An area ceiling, smallest folded upward into a real parent directory; the overview summarises its listing past 200 | see `plugins/anatomiya/lib/areas.mjs` |
+| An 85-area index costs about 1.2k tokens, a 977-area index about 15.8k | An area ceiling, smallest folded upward into a real parent directory; the overview names the areas that state something as far as its 40 lines go, and counts the rest | see `plugins/anatomiya/lib/areas.mjs` |
 | Raising the area ceiling to 1,000 split a 2,468-file repository into 209 areas and dropped stated claims from 194 to 143, because a smaller area holds fewer candidates | The ceiling is `clamp(ceil(N / 16), 120, 500)`, a budget backstop reading "the average area holds at least sixteen files" rather than a size rule. Coverage on a large tree comes from folding into parent directories, which took a 100,000-file repository from 76,000 uncovered files to none | see `plugins/anatomiya/lib/areas.mjs` |
 | A 50,000-file corpus cap did not trim a tail: it suppressed every directive in the map, so a repository one file over the line stated nothing | No cap on repository size. The same 100,000-file repository went from 0 of 720 claims to 480 of 720 | B11 |
 | The `typescript@5` checker ran 26x the parse (a whole scan with it later measured about 3x a plain one), is whole-program (narrowing the file set drove unresolved types from 3.1% to 36.2%), and bought 5 additional entries | A semantic tier runs only where the repository's own dependencies are on disk so its types can resolve, and `typescript` is an optional dependency | B7 |
-| A tracked file named `--instruction-file-path=.git/config` exfiltrated a secret through a subprocess argv | Every subprocess: `execFile`, arguments after `--`, reject paths starting with `-`. **Partial:** no path reaches a positional argument today, but the rule is not applied at every call site | F5 |
-| `execFile` threw `RangeError: Invalid string length` from inside Node's own exit handler, with `maxBuffer` set far above the output size | Subprocess output is streamed, never buffered. **Partial:** every read that grows with the repository streams; the ones that ask for a single blob or ref still buffer | F6 |
+| A tracked file named `--instruction-file-path=.git/config` exfiltrated a secret through a subprocess argv | Every subprocess: `execFile`, arguments after `--`, reject paths starting with `-`. Several git commands take no `--`, so an argument that starts with `-` and is no option this tool wrote refuses the call instead | F5 |
+| `execFile` threw `RangeError: Invalid string length` from inside Node's own exit handler, with `maxBuffer` set far above the output size | Subprocess output is streamed. Every read that grows with the repository streams; what asks for one blob, one ref or a bounded answer still buffers, under a byte bound | F6 |
 | No count over the tree sees that a new cop ships with an entry in `config/default.yml`, or a component with a changeset: the evidence is which files changed together. Mined on the older four fifths of each repository's first-parent changes and tested on the newest fifth, 24 claims in 11 of 44 repositories held 1,563 of 1,633 held-out additions (95.7%) | What ships together is read from the default branch's history up to the pin, and a claim states only past the same ratio and Wilson bound as every other, plus gates of its own | C55, D14 |
 | 18 of 85 areas in one measured repository were fixture directories | Fixture, vendor, dist and build directories are excluded from the corpus | see `plugins/anatomiya/lib/corpus.mjs` |
 | Bidi controls and zero-width joiners are Unicode category Cf, so they pass an ASCII control filter, and `JSON.stringify` does not escape them either | One encoder, allowlist not denylist, applied to every repository-controlled value | F3, F4 |
-| A hook was measured being flagged as prompt injection | No hook is the delivery channel: the always-loaded file carries the map, and the hooks add recency, a write-time notice, a reuse check and a background refresh beside it | see `DECISIONS.md` (A24, A95) |
+| A hook was measured being flagged as prompt injection | No hook is the delivery channel: the always-loaded file carries the map, and the hooks add recency, a write-time notice, two checks at the end of a turn and a background refresh beside it | see `DECISIONS.md` (A24, A95) |
 
 The pattern across the table: nearly every replaced design was reasonable on paper, and lost to one
 cheap probe against a real repository.
@@ -165,8 +164,8 @@ each of which is now a numbered decision:
 - It dropped symlink confinement to one sentence about symlinked *directories*, which exempts
   symlinked files (F2).
 - It suggested re-pinning the baseline at the moment a branch is under review, which is the moment a
-  re-pin launders exactly the violation being reviewed. Re-pin is now a separate human action the
-  tool never suggests (E5).
+  re-pin launders exactly the violation being reviewed. Re-pin is now a separate human action, and the
+  tool suggests it only for a pin another version of the plugin took (E5, A138).
 
 The first specification loosened the conformance gate from the measured 0.90 to 0.80 and gave no
 argument for it (D1).
@@ -183,14 +182,17 @@ producing nothing.
 - **No hook as the delivery channel.** Worst-trusted channel, highest complexity, and measured being
   flagged as prompt injection. The hooks that exist sit beside the always-loaded file rather than
   instead of it.
-- **No MCP server.** There is nothing to expose.
-- **No skill.** It would spend resident context describing the tool instead of the repository. The
-  five commands are the plugin's only entries in the listing, one line each.
+- **No MCP server.** The one thing worth calling is the code index, and the plugin registers that as a tool
+  from inside Claude Code (F32), with no server to start, keep or approve.
+- **No skill.** It would spend resident context describing the tool instead of the repository. Four
+  of the six commands are the plugin's only entries in the listing, one line each; `pin` and `setup` are a
+  person's to type, and stand in none (E18).
 - **No health score or grade.** It changes nothing about the next line of code.
-- **No restating what the linter already enforces.**
+- **No linter's configuration is read.** A map can repeat a rule your linter already enforces, and the line is wasted
+  there.
 - **No bug-catching claim.** One of 317.
 
 ## Further reading
 
-[`DECISIONS.md`](../DECISIONS.md) is the build contract: 381 numbered decisions, each linking to a
+[`DECISIONS.md`](../DECISIONS.md) is the build contract: 403 numbered decisions, each linking to a
 file under [`decisions/`](decisions) with the finding behind it. [`how-it-works.md`](how-it-works.md) is the mechanical walkthrough.

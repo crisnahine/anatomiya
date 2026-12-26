@@ -5,9 +5,11 @@
  * oxc and prism files are read by a line rule per engine, which needs no
  * parse. Tree-sitter files are parsed in this process by an adapter loaded on
  * the first one a stop reaches, so a JavaScript or Ruby stop never loads it.
+ * A lexical file is read for its definitions by that engine's own reader.
  * Every answer is a list with one entry per line, true where the line asks
  * nothing; null says no rule reads the file, and it is not asked about.
  */
+import { idSet } from "./langs.mjs";
 import { LINE_READ } from "./limits.mjs";
 
 /**
@@ -44,12 +46,13 @@ const STRING = {
   // An interpolation in single quotes is text in plain code and runs inside a literal spread over lines, which this does not track.
   prism: { '"': /"(?:[^"\\#]|\\.)*"/y, "'": /'(?:[^'\\#]|\\.|#(?!\{))*'/y },
 };
-const NAME = { oxc: String.raw`(?:export\s+)?(?:const|let|var)\s+[A-Za-z_$][\w$]*(?:\s*:\s*[\w$.<>[\]|&, ]+?)?`, prism: String.raw`[A-Za-z_]\w*` };
+const NAME = { oxc: String.raw`(?:export\s+)?(?:const|let|var)\s+[A-Za-z_$][\w$]*(?:\s*:\s*[\w$.<>[\]|&, \0]+?)?`, prism: String.raw`[A-Za-z_]\w*` };
 const INERT = {
   oxc: {
     bind: new RegExp(String.raw`^${NAME.oxc}\s*=\s*(?:\0(?:\s+as\s+const)?\s*;?|([[{]))$`),
     other: new RegExp(
-      String.raw`^(?:import\s+(?:type\s+)?(?:[\w$\s,{}*\0]+?\s+from\s+)?\0|export\s+(?:type\s+)?[\w$\s,{}*]+?\s+from\s+\0|(?:(?:const|let|var)\s+(?:[\w$]+|\{[\w$\s,:]*\})\s*=\s*)?require\(\0\)(?:\.[\w$]+)?|\0|[\]})]+(?:\s*as\s+const[\])]*)?\s*[,;]?)\s*;?$`
+      // A JSON module's import carries an attribute, `with { type: "json" }`.
+      String.raw`^(?:(?:import\s+(?:type\s+)?(?:[\w$\s,{}*\0]+?\s+from\s+)?\0|export\s+(?:type\s+)?[\w$\s,{}*]+?\s+from\s+\0)(?:\s+(?:with|assert)\s+\0)?|(?:(?:const|let|var)\s+(?:[\w$]+|\{[\w$\s,:]*\})\s*=\s*)?require\(\0\)(?:\.[\w$]+)?|\0|[\]})]+(?:\s*as\s+const[\])]*)?\s*[,;]?)\s*;?$`
     ),
     block: /^(?:import|export)\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{$/,
     blockEnd: /^\}\s*from\s+\0\s*;?$/,
@@ -247,7 +250,75 @@ async function byTree({ lang, source, deadline, grammars }) {
   return treeInertLines(source, lang, deadline, { grammars });
 }
 
-const READERS = { oxc: byLine, prism: byLine, "tree-sitter": byTree };
+// The kinds new code can call. What a lexical language lists as a `type`, a record, a SQL table, a Terraform resource,
+// holds nothing to call, and a module is a namespace around what is, but in hardware and OpenSCAD, where it is the unit
+// that gets used again.
+const CALLED = new Set(["fn", "method", "class"]);
+const MODULE_CALLED = idSet("MODULE_CALLED", ["verilog", "systemverilog", "vhdl", "openscad"]);
+// What follows the name of a constant in a language that binds one the way it binds a function: `limit = 5`,
+// `limit :: Int` or Elm's `limit : Int` over it, `(define limit 5)`, or a list of literals. Where the next line goes on
+// with `=` or a guard the literal was a parameter: `fact 0` over `= 1` is a function's first clause. A type is read no
+// further than one is written, and a name and a number whole: a file with its classes on one line, or a long number, cost
+// its length for each of them.
+const TO_LITERAL = /[ \t]*(?:::?(?!=)[^\n]{0,400}\n[^\s=]+(?![^\s=])[ \t]*)?(?::?=\s*)?(?:[-+]?\d[\w.]*(?![\w.])|(["'`])\s*\1|true|false|nil|null|\[(?:[\s,;]|[-+]?\d[\w.]*(?![\w.])|"\s*"|'\s*'|(?:true|false)(?!\w)){0,4000}\])[ \t]*(?:[).;]+[ \t]*)?\r?(?:\n(?![ \t]*[=|])|$)/iy;
+
+// Swift's property that a block computes, and its subscript: a function's body under another word, where a helper is
+// written again as often. The map counts neither, since a property is no function to its rows, so only this reads them.
+// What a protocol requires, `{ get set }`, holds no code, an observer hangs on a stored value, and SwiftUI asks every
+// view for its own `body: some View`.
+const SWIFT_LEAD = String.raw`^[ \t]*(?:(?:@\w+(?:\([^)\n]{0,200}\))?|(?:public|private|fileprivate|internal|open|package|nonisolated)(?:\(\w+\))?|static|class|override|final|mutating)[ \t]+)*`;
+const SWIFT_BLOCK = String.raw`\{(?!\s*(?:didSet|willSet)\b|\s*(?:\b(?:get|set|async|throws|mutating|nonmutating)\b\s*){1,8}\})`;
+const SWIFT_COMPUTED = new RegExp(String.raw`${SWIFT_LEAD}(?:var[ \t]+(?!(?:body|previews)[ \t]*:[ \t]*some\b)(\w+)[ \t]*:[ \t]*[^={\n]{1,200}|(subscript)[ \t]*(?=[<(])[^{}]{1,400})${SWIFT_BLOCK}`, "gm");
+
+/** The definitions of a source read lexically that new code could call, in source order, or null past `deadline`. */
+export async function callableIn(source, lang, deadline) {
+  const [{ readDefinitions }, { readingOf }, { clockOf }, { lineAt }] = await Promise.all([
+    import("./lexical-read.mjs"),
+    import("./lexical-dialects.mjs"),
+    import("./lexical-mask.mjs"),
+    import("./symbols.mjs"),
+  ]);
+  const { as, facts } = readingOf(source, lang);
+  const tick = clockOf(deadline);
+  let read;
+  const constant = ({ end }) => {
+    tick();
+    // The string after a name there documents it, `(defn slug "Makes a slug."`.
+    if (read.shape.documents === "string") return false;
+    TO_LITERAL.lastIndex = end;
+    return TO_LITERAL.test(read.code);
+  };
+  const called = ({ kind }) => CALLED.has(kind) || (kind === "module" && MODULE_CALLED.has(as));
+  try {
+    read = readDefinitions(source, as, facts, { deadline });
+    const found = read.definitions.filter((def) => called(def) && !constant(def));
+    if (as !== "swift") return found;
+    for (const m of read.code.matchAll(SWIFT_COMPUTED)) {
+      tick();
+      found.push({ name: m[1] ?? m[2], kind: "fn", line: lineAt(read.starts, m.index) });
+    }
+    return found.sort((a, b) => a.line - b.line);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * For a language read lexically only the line a definition starts on asks. Nothing here can tell a statement from the
+ * data most of these languages are written for: read as the parsers' languages are, where any line not proved quiet
+ * asks, a dependency's new version, a `FROM` line and a seed row each stopped the turn. `callable` is `callableIn`'s
+ * answer where the caller has asked for it already.
+ */
+async function byDefinition({ lang, source, deadline, callable = callableIn(source, lang, deadline) }) {
+  const lines = source.split("\n");
+  const found = await callable;
+  // Past the deadline nothing says a line is quiet, so each that holds anything asks.
+  if (found === null) return lines.map((line) => line.trim() === "");
+  const asks = new Set(found.map((def) => def.line));
+  return lines.map((_, i) => !asks.has(i + 1));
+}
+
+const READERS = { oxc: byLine, prism: byLine, "tree-sitter": byTree, lexical: byDefinition };
 
 /** The engines a rule reads. A language routed anywhere else asks nothing. */
 export const INERT_ENGINES = Object.keys(READERS);

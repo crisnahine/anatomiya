@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { parseAll } from "../plugins/anatomiya/lib/parse.mjs";
-import { LANGUAGES } from "../plugins/anatomiya/lib/langs.mjs";
+import { hostedBy, LANGUAGES } from "../plugins/anatomiya/lib/langs.mjs";
 import { walkRuby } from "../plugins/anatomiya/lib/ruby-walk.mjs";
 import { needsRuby } from "./ruby-available.mjs";
 import * as SAMPLES from "./tree-samples.mjs";
@@ -43,9 +43,15 @@ const FIXTURES = {
   ),
 };
 
+// Read as text by one reader, so what one language's file answers they all do, and each has its own file in the batch below.
+const LEXICAL = hostedBy("lexical");
+// One word defines nothing and comments nothing in every language there is.
+for (const id of LEXICAL) FIXTURES[id] = { ok: "word\n", rejected: "wo\0rd\n" };
+
 const optsFor = (decl) => (decl.engine === "prism" ? needsRuby : {});
 
-for (const decl of LANGUAGES) {
+// The lexical languages by one of them: a pool each would be a thousand forks to ask one reader the same thing.
+for (const decl of LANGUAGES.filter((l) => l.engine !== "lexical" || l.id === "swift")) {
   const fixture = FIXTURES[decl.id];
 
   test(`${decl.id}: an ok record carries the counts-mode contract`, optsFor(decl), async () => {
@@ -99,7 +105,7 @@ for (const decl of LANGUAGES) {
     const r = records.get(rel);
     assert.equal(r.kind, "ok");
     assert.ok(r.program, "tree mode promises the program");
-    if (decl.engine === "tree-sitter") {
+    if (decl.engine === "tree-sitter" || decl.engine === "lexical") {
       assert.ok(Array.isArray(r.program.children), "a plain tree holds its nodes as children");
       assert.equal(typeof r.program.children[0].start, "number", "an offsets language addresses by code units");
       assert.equal(typeof r.program.children[0].line, "number", "and its nodes carry the line beside the offset");
@@ -134,8 +140,15 @@ test("one call answers a mixed batch, every rel exactly once", needsRuby, async 
   assert.equal(sum, records.size, "tallies sum to the records");
 });
 
+test("a file of every language read lexically is refused where it holds a NUL, and by that name", async () => {
+  const files = LEXICAL.map((id) => ({ rel: `m/${id}.txt`, source: FIXTURES[id].rejected, lang: id }));
+  const { records, tallies } = await parseAll(files);
+  assert.equal(tallies.rejected, files.length);
+  assert.match(records.get("m/swift.txt").error, /no text file holds/);
+});
+
 test("an undeclared language refuses before any engine starts", async () => {
-  await assert.rejects(parseAll([{ rel: "a.swift", source: "let x = 1\n", lang: "swift" }]), /swift/);
+  await assert.rejects(parseAll([{ rel: "a.xyz", source: "let x = 1\n", lang: "no-such-language" }]), /no-such-language/);
 });
 
 test("a guards key naming no declared language refuses the call", async () => {

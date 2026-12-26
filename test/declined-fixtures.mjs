@@ -27,7 +27,7 @@ export const JS_DECLINED = {
     counted: "const z = options.a;",
   },
   non_null_assertion: {
-    declined: ["const y = x!;", "x!.a = 1;", "new x!();", "x!`t`;"],
+    declined: ["const y = x!;", "x!.a = 1;", "new x!();", "x!`t`;", "const y = z[x!.a];", "const y = { [x!.a]: 1 };"],
     counted: "const z = x!.a;",
   },
   nullish_default: {

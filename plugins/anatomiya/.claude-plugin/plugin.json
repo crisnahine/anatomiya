@@ -15,5 +15,13 @@
     "codebase-context",
     "agent-context",
     "static-analysis"
-  ]
+  ],
+  "userConfig": {
+    "reuse_check": {
+      "type": "boolean",
+      "title": "Reuse check at the end of a turn",
+      "description": "When a turn added code, ask for a search for functions the repository already has. Turning it off turns off only that search: the map, the notices, the check of new lines against the map's claims and every command stay on.",
+      "default": true
+    }
+  }
 }

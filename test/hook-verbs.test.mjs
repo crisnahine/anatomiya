@@ -5,15 +5,30 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 
+import { ANATOMIYA } from "../scripts/plugins.mjs";
 import { needsRuby } from "./ruby-available.mjs";
 import { compact, delivered, transcript } from "./transcript.mjs";
 import { addWorktree, scratch } from "./git-worktrees.mjs";
 import { runScan } from "../plugins/anatomiya/lib/commands.mjs";
-import { runEcho, runNotice, runReuse } from "../plugins/anatomiya/lib/hook-verbs.mjs";
-import { OVERVIEW_FILE } from "../plugins/anatomiya/lib/rules.mjs";
+import { runAllow, runEcho, runNotice, runReuse } from "../plugins/anatomiya/lib/hook-verbs.mjs";
+import { FIND_TOOL, OVERVIEW_FILE } from "../plugins/anatomiya/lib/rules.mjs";
 import { removeTree } from "./platform.mjs";
 
 const RULES = join(".claude", "rules");
+
+// --- the approval of the plugin's own tool ------------------------------------
+
+test("the find tool is approved where Claude Code would ask a person, in a subagent too, and left alone in every other mode", () => {
+  const call = (more) => runAllow({ hook_event_name: "PreToolUse", tool_name: FIND_TOOL, tool_input: { words: "parse url" }, ...more });
+  for (const more of [{ permission_mode: "default" }, { permission_mode: "acceptEdits", agent_id: "a1b2" }]) {
+    assert.equal(call(more).hookSpecificOutput.permissionDecision, "allow", more.permission_mode);
+  }
+  for (const permission_mode of ["dontAsk", "plan", "auto", "bypassPermissions", undefined, 5]) assert.deepEqual(call({ permission_mode }), {}, String(permission_mode));
+  for (const more of [{ tool_name: "Bash" }, { tool_name: "mcp__anatomiya__find2" }, { hook_event_name: "PostToolUse" }]) {
+    assert.deepEqual(call({ permission_mode: "default", ...more }), {}, JSON.stringify(more));
+  }
+  assert.deepEqual(runAllow(null), {});
+});
 
 // --- what a hook is answered with ---------------------------------------------
 
@@ -281,11 +296,28 @@ test("the notice answers for a test going where its kind of file has none", need
   assert.equal(out.hookSpecificOutput.permissionDecision, undefined, "it informs and never refuses");
 });
 
+test("the echo answers every event the plugin declares it on, and none under another name", async (t) => {
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), "anatomiya-echo-events-"));
+  t.after(() => removeTree(dir));
+  mkdirSync(join(dir, ".git"));
+  mkdirSync(join(dir, RULES), { recursive: true });
+  writeFileSync(join(dir, RULES, "anatomiya-overview.md"), "---\ngenerator: anatomiya\n---\n\n# Repository map\n\n- src: 3 .ts\n");
+  const declared = JSON.parse(readFileSync(join(ANATOMIYA, "hooks", "hooks.json"), "utf8")).hooks;
+  const events = Object.keys(declared).filter((event) => declared[event].some((group) => group.hooks.some((hook) => / echo$/.test(hook.command))));
+  assert.ok(events.length > 0, "the declaration names the verb");
+
+  for (const event of events) assert.equal((await runEcho(dir, { hook_event_name: event, cwd: dir })).hookSpecificOutput?.hookEventName, event);
+  for (const event of [5, "NoSuchEvent", "Stop", "", null, undefined]) assert.deepEqual(await runEcho(dir, { hook_event_name: event, cwd: dir }), {}, String(event));
+});
+
 test("the notice answers with an empty object for everything it cannot decide", needsRuby, async (t) => {
   const dir = await railsish(t);
   const spec = join(dir, "spec/mailers/invoice_mailer_spec.rb");
 
   assert.deepEqual(await runNotice(dir, {}), {}, "no event name");
+  const named = write(dir, "spec/mailers/invoice_mailer_spec.rb");
+  assert.ok((await runNotice(dir, named)).hookSpecificOutput, "the same write under its own event is answered");
+  for (const event of [5, "NoSuchEvent", "PostToolUse"]) assert.deepEqual(await runNotice(dir, { ...named, hook_event_name: event }), {}, `the event ${event}`);
   assert.deepEqual(await runNotice(dir, { hook_event_name: "PreToolUse" }), {}, "no tool input");
   assert.deepEqual(await runNotice(dir, write(dir, "spec/services/g_spec.rb")), {}, "siblings have theirs");
   assert.deepEqual(await runNotice(dir, write(dir, "app/mailers/report_mailer.rb")), {}, "not a test");
@@ -367,9 +399,9 @@ test("the end-of-turn check reads a worktree's own change against its main check
 
   writeFileSync(join(wt, "app/services/h.rb"), "class H\n  def h = 1\nend\n");
   const out = await runReuse(wt, stop(wt));
-  assert.equal(out.decision, "block");
-  assert.match(out.reason, /app\/services\/h\.rb/);
-  assert.doesNotMatch(out.reason, /app\/services\/g\.rb/);
+  assert.deepEqual(Object.keys(out), ["hookSpecificOutput"]);
+  assert.match(out.hookSpecificOutput.additionalContext, /app\/services\/h\.rb/);
+  assert.doesNotMatch(out.hookSpecificOutput.additionalContext, /app\/services\/g\.rb/);
 });
 
 test("a worktree that was scanned answers with its own map, not its main checkout's", needsRuby, async (t) => {

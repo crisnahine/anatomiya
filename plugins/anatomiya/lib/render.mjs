@@ -2,7 +2,7 @@ import { encode, encodePath, nameText, sanitisePath } from "./encode.mjs";
 import { embeddedIn, MISSING_STRIPPER } from "./langs.mjs";
 import { unreadReasons } from "./readiness.mjs";
 import { kindsLine, plural, renderLayout } from "./render-layout.mjs";
-import { rendersAsDirective, scopeOf, statedSide } from "./slot.mjs";
+import { hasBody, rendersAsDirective, scopeOf, statedSide } from "./slot.mjs";
 import { areaLabel, globText } from "./areas.mjs";
 import { listSome, LISTED, PREFIX } from "./rules.mjs";
 import { REGISTRY } from "./registry.mjs";
@@ -339,13 +339,10 @@ export function unexaminedLines(parse, { stable = false } = {}) {
 // closed rather than exhaustive: missing one here means silence about it,
 // never a wrong name for it.
 const OTHER_LANGUAGE_EXTS = new Set([
-  ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh",
-  ".swift", ".scala", ".m", ".mm", ".ex", ".exs", ".pl", ".pm",
-  ".erb", ".haml", ".slim", ".css", ".scss", ".sass", ".less", ".html", ".htm", ".sh", ".bash", ".sql",
-  ".lua", ".dart", ".r", ".jl", ".zig", ".hs", ".clj", ".erl", ".fs", ".vb", ".groovy", ".astro",
+  ".erb", ".haml", ".slim", ".css", ".scss", ".sass", ".less", ".html", ".htm", ".astro",
   // Templates and component formats, which hold code this map never parses.
-  ".gjs", ".gts", ".coffee", ".hbs", ".handlebars", ".mustache", ".ejs", ".liquid", ".twig", ".njk",
-  ".pug", ".mdx", ".styl", ".graphql", ".gql", ".prisma", ".proto", ".tf",
+  ".hbs", ".handlebars", ".mustache", ".ejs", ".liquid", ".twig", ".njk",
+  ".pug", ".mdx", ".styl", ".graphql", ".gql", ".prisma", ".proto",
 ]);
 
 // Configuration, data and prose, which the roster counts by extension and no
@@ -392,20 +389,21 @@ export function unreadLanguageFiles(result) {
 }
 
 // The phrase per cause, so the check can name one file with the sentence the
-// summary and the overview use for a count of them. Only one of the four
-// carries a present-tense verb, and only that one changes with the number.
+// summary and the overview use for a count of them. The rejections of a parser
+// and of the text reader carry a present-tense verb, and only those two change
+// with the number.
 // A rejection has a second key, what the engine's rejection means, which the
 // engine's own declaration states (`ENGINES[id].rejects`).
 const UNEXAMINED = {
   crashed: "crashed the parser",
-  failed: "could not be parsed",
-  syntaxErrors: { syntax: "hold syntax the parser rejected", grammar: "could not be read by this tool's grammar" },
+  failed: "could not be read",
+  syntaxErrors: { syntax: "hold syntax the parser rejected", grammar: "could not be read by this tool's grammar", text: "are not text this tool reads" },
   skipped: "exceeded the size cap",
 };
 
 const UNEXAMINED_ONE = {
   ...UNEXAMINED,
-  syntaxErrors: { ...UNEXAMINED.syntaxErrors, syntax: "holds syntax the parser rejected" },
+  syntaxErrors: { ...UNEXAMINED.syntaxErrors, syntax: "holds syntax the parser rejected", text: "is not text this tool reads" },
 };
 
 // Said after a count, where there is room: a reader told only that files went
@@ -432,23 +430,38 @@ export const unexaminedPhrase = (kind, n, means = "syntax") => {
   return typeof phrase === "string" ? phrase : phrase[means];
 };
 
+// An export can be named by a string and an import path is one, so either is quoted where it reads as a sentence, and this map's own mark is not.
+const DEFAULT_MARK = " (default)";
+const exportText = (name) => {
+  const mark = name.endsWith(DEFAULT_MARK) ? DEFAULT_MARK : "";
+  return `${nameText(encode(name.slice(0, name.length - mark.length)))}${mark}`;
+};
+
 /**
- * What this area's files reach for, and what the rest of the repository reaches
- * into it for. The counted form of "check before creating": five names with
- * numbers, rather than an index of every export.
+ * What this area's files reach for, what the rest of the repository reaches
+ * into it for, and what it calls that is defined elsewhere. The counted form of
+ * "check before creating": a few names with numbers, rather than an index of
+ * every export.
  */
 function rosterLines(area) {
   const lines = [];
   if (area.imports?.length) {
-    const shares = area.imports.map((i) => `${encode(i.module)} (${Math.round((i.files / i.of) * 100)}%)`);
+    const shares = area.imports.map((i) => `${nameText(encode(i.module))} (${Math.round((i.files / i.of) * 100)}%)`);
     lines.push(`most files here import: ${shares.join(", ")}`);
   }
   if (area.reused?.length) {
     // The unit is spelled on the first name and read off it by the rest.
     const names = area.reused.map(
-      (r, i) => `${encode(r.name)} (${i === 0 ? plural(r.importers, "file") : r.importers})`
+      (r, i) => `${exportText(r.name)} (${i === 0 ? plural(r.importers, "file") : r.importers})`
     );
     lines.push(`most imported from here: ${names.join(", ")}`);
+  }
+  if (area.called?.length) {
+    // The file is what makes the name one to call: it says where to read how, which a count alone would send a search for.
+    const names = area.called.map(
+      (c, i) => `${exportText(c.name)} in ${nameText(sanitisePath(c.file))} (${i === 0 ? plural(c.callers, "file") : c.callers})`
+    );
+    lines.push(`functions files here call from elsewhere: ${names.join(", ")}`);
   }
   return lines;
 }
@@ -893,15 +906,18 @@ function overviewHead(result, target) {
     // "unverified", which is the half that keeps a guess from being written down
     // as a fact (docs/research/one-line-that-stops-guessing.md).
     "When unsure what this code does, read it, grep it, or run it instead of guessing, and say what you could not verify.",
-    // Conditional on a change being asked for, because removing the equivalent
+    // The first sentence is the one instruction a controlled test found to move reuse of a function nobody
+    // named, from 10 of 239 sessions to 238 of 239, in that study's own words (A128). It shares the line, so
+    // the roster pays nothing for it.
+    // The second is conditional on a change being asked for, because removing the equivalent
     // scope guard is measured to move the out-of-scope rate by double digits
     // (docs/research/one-line-that-finishes-in-house-style.md).
-    "When a change is asked for, follow what this repository already does and carry it through instead of stopping at a suggestion.",
+    "Before writing new code, search the repository for existing functions that already do what you need, and call them instead of writing your own. When a change is asked for, follow what this repository already does and carry it through instead of stopping at a suggestion.",
     // What the counts cannot see: a site moved to get past a row, or a check
     // reported and never run. One line, beside the permission to say unverified,
     // with the one place a defect in this tool can go; a second line here is a
     // line the areas lose at the bound (A127).
-    "Report your work as it happened: never a test, a read or a check you did not run, and never a site changed to get past a rule, which you fix or say why you left; where this map or the plugin that wrote it is wrong about the code, tell the user and ask whether to file it at github.com/crisnahine/anatomiya/issues.",
+    "Report your work as it happened: never a test, a read or a check you did not run, and never a site changed to get past a rule, which you fix or say why you left; only where you find a line of this map to be wrong, tell the user which and ask whether to file it at github.com/crisnahine/anatomiya/issues, and say nothing of it otherwise.",
     "",
   ];
 
@@ -1039,9 +1055,14 @@ function overviewTail(result, filed, files, target) {
   if (generated) {
     unreadClauses.push(
       generated === 1
-        ? "1 file says a generator wrote it, so nothing here is counted from it"
-        : `${generated} files say a generator wrote them, so nothing here is counted from them`
+        ? "1 file was written by a tool, so nothing here is counted from it"
+        : `${generated} files were written by a tool, so nothing here is counted from them`
     );
+  }
+  // Every file count here is this repository's, and a directory the map never names reads as one it looked in.
+  const submodules = result.corpus?.submodules ?? [];
+  if (submodules.length) {
+    unreadClauses.push(`${plural(submodules.length, "submodule")} ${submodules.length === 1 ? "is a repository" : "are repositories"} of ${submodules.length === 1 ? "its" : "their"} own and not read (${some(submodules.map(nameOf))})`);
   }
   if (unreadClauses.length) lines.push(`- ${unreadClauses.join("; ")}`);
   // One line for both: the overview's bound holds every optional line at once.
@@ -1067,7 +1088,7 @@ function overviewTail(result, filed, files, target) {
   const degraded = degradedSemanticSentence(result.semantic);
   if (degraded) lines.push(`- ${degraded}`);
 
-  const generatedCount = filed.filter((a) => a.dimensions.length > 0).length + 1;
+  const generatedCount = filed.filter(hasBody).length + 1;
   lines.push("", `Generated files: ${generatedCount} under ${target.dir}/${PREFIX}*${target.ext}`);
   return lines;
 }
@@ -1136,9 +1157,9 @@ const historyClaim = (held, gated) =>
  */
 export const truncatedHistorySentence = (shallow) => (shallow ? historyClaim(null, 0) : null);
 
-/** The claim, the size of the window and what the gate cost, for the terminal. */
+/** The claim, the size of the window, what the gate cost and the way out, for the terminal. */
 export const truncatedHistoryLine = (shallow, gated = 0) =>
-  shallow ? historyClaim(historyWindow(shallow), gated) : null;
+  shallow ? `${historyClaim(historyWindow(shallow), gated)}; \`git fetch --unshallow\` brings the rest, for the next scan` : null;
 
 /**
  * What a tier that ran badly cost, or null where it ran clean or never ran.

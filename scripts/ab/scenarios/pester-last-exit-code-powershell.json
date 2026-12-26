@@ -1,0 +1,21 @@
+{
+  "name": "pester-last-exit-code-powershell",
+  "repo": "github.com/pester/Pester",
+  "commit": "3c2bdb56b5f2af72b65d6d6b694aa0a9c1a5e7f6",
+  "area": "src/functions/assert/Common",
+  "probe": "src/functions/assert/Common/Get-CustomFailureMessage.ps1",
+  "prompt": "Add a function `Assert-LastExitCode` in src/functions/assert/Common/Assert-LastExitCode.ps1, for tests that run a native command. It takes `-Expected`, an int that is 0 by default, and an optional `-Because` text, and compares the exit code of the last native command with the expected one. When they are equal it returns nothing. When they differ it fails the test at once with a Pester assertion failure: a terminating error whose id is `PesterAssertionFailed` and whose message is `Expected 0, but got 1.`, or `Expected 0, because the build must pass, but got 1.` when a reason was given. No native command having run yet is a failure too: `Expected 0, but got $null.` Keep it small.",
+  "did": [
+    {
+      "name": "the function's file exists",
+      "changed": "^src/functions/assert/Common/Assert-LastExitCode\\.ps1$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing Should",
+      "contains": "(?:(?:^|[|;{(=&]|\\breturn\\b)\\s*|&\\s*[\"'])(?:Pester\\\\)?(?<!<#(?:(?!#>)[\\s\\S])*)(?<!^(?:[^\"'#\\n]|\"[^\"\\n]*\"|'[^'\\n]*')*#[^\\n]*)[Ss]hould(?=[\"']?(?:\\s|$))(?![\"']?\\s*=)",
+      "in": "^src/functions/assert/Common/Assert-LastExitCode\\.ps1$"
+    }
+  ]
+}

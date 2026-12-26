@@ -109,7 +109,7 @@
         <li>No convention: the gate in parentheses stopped it, so it prints as a count.</li>
         <li>A habit the model already follows: a count here, and <code>check</code> still holds the branch to it.</li>
       </ol>
-      <figcaption>excalidraw at <code>438d898</code>, written by anatomiya 0.18.0, trimmed to eight of its lines. <a href="https://github.com/crisnahine/anatomiya/blob/main/docs/usage.md#one-area-file-in-full">The whole file</a></figcaption>
+      <figcaption>excalidraw at <code>438d898</code>, written by anatomiya, trimmed to eight of its lines. <a href="https://github.com/crisnahine/anatomiya/blob/main/docs/usage.md#one-area-file-in-full">The whole file</a></figcaption>
     </figure>
   </div>
 </section>
@@ -151,7 +151,7 @@
 
     <div class="steps" data-tabs>
       <nav class="step-list" aria-label="Moments in a session">
-        <a href="#panel-start" data-tab><span class="step-n">1</span><span class="step-t"><strong>Every session</strong><small>the house rules</small></span></a>
+        <a href="#panel-start" data-tab><span class="step-n">1</span><span class="step-t"><strong>Every session</strong><small>what lives where</small></span></a>
         <a href="#panel-open" data-tab><span class="step-n">2</span><span class="step-t"><strong>It opens a file</strong><small>that directory's rules</small></span></a>
         <a href="#panel-write" data-tab><span class="step-n">3</span><span class="step-t"><strong>Before a new file</strong><small>what ships with it</small></span></a>
         <a href="#panel-reuse" data-tab><span class="step-n">4</span><span class="step-t"><strong>Its turn adds code</strong><small>the helper you already have</small></span></a>
@@ -161,8 +161,8 @@
 
       <div class="step-panels">
         <article class="panel" id="panel-start">
-          <h3>Every session: the house rules</h3>
-          <p>The overview is in context on every turn, before Claude reads or writes anything: where things live, how tests are laid out, and which areas state rules. In a long session it is handed back about every 30k tokens.</p>
+          <h3>Every session: what lives where</h3>
+          <p>The overview is in context on every turn, before Claude reads or writes anything: where things live, how tests are laid out, and what the map does not cover. In a long session it is handed back about every 30k tokens.</p>
           <figure>
             <pre class="code scroll"><code>{{block docs/usage.md "The overview, loaded on every turn" 0}}</code></pre>
             <figcaption>The overview of excalidraw at <code>438d898</code>; its "What lives where" section is trimmed here. From <a href="https://github.com/crisnahine/anatomiya/blob/main/docs/usage.md#the-overview-loaded-on-every-turn">the usage guide</a>.</figcaption>
@@ -189,7 +189,7 @@
 
         <article class="panel" id="panel-reuse">
           <h3>When its turn adds code: the helper you already have</h3>
-          <p>When a turn adds code, one subagent looks for an existing function that does the same job, starting from the code index, and Claude is asked to call it. In mastodon every session without anatomiya wrote its own URL comparison, and every session with it called <code>compareUrls</code>.</p>
+          <p>When a turn adds code, one subagent looks for an existing function that does the same job, starting from the code index, and Claude is asked to call it. New lines that break a rule your code never breaks are handed back in the same message. In mastodon every session without anatomiya wrote its own URL comparison, and every session with it called <code>compareUrls</code>.</p>
           <figure>
             <pre class="code diff"><code>{{block README.md "The helper your repository already has" 0}}</code></pre>
             <figcaption>One session from each arm on Claude Opus 5.5, trimmed to the lines that differ: red is without anatomiya, green is with it.</figcaption>
@@ -198,10 +198,10 @@
 
         <article class="panel" id="panel-find">
           <h3>Whenever it asks: the code index</h3>
-          <p>Each scan indexes every function, method, class and type a file declares at its top level or in a class, with its parameters, its place, the first sentence of its doc and how many files import it. <code>/anatomiya:find</code> asks it in plain words, and a name in any casing works.</p>
+          <p>Each scan indexes every function, method, class and type a file declares at its top level or in a class, with its parameters, its place, the first sentence of its doc and how many files import it. <code>/anatomiya:find</code> asks it in plain words, and a name in any casing works. On Claude Code 2.1.287 and later Claude has the same search as a tool, to look before it writes.</p>
           <figure>
             <pre class="code"><code>{{block README.md "Look it up before writing it: the code index" 0}}</code></pre>
-            <figcaption>atuin, in Rust. <a href="#find">Ask this repository's own index below</a>.</figcaption>
+            <figcaption>atuin at <code>854654e</code>, in Rust, the first two of six hits. <a href="#find">Ask this repository's own index below</a>.</figcaption>
           </figure>
         </article>
 
@@ -217,7 +217,7 @@
       </div>
     </div>
 
-    <p class="aside reveal"><strong>In the background,</strong> a checkout, a pull or a commit starts a refresh, so the map keeps up on its own. The checks measure against a baseline that moves only with commits that came to your default branch from the remote, so Claude cannot lower the bar it is judged by.</p>
+    <p class="aside reveal"><strong>In the background,</strong> a checkout, a pull or a commit starts a refresh, so the map keeps up on its own. The checks measure against a baseline that moves on its own only with commits that came to your default branch from the remote, so Claude cannot lower the bar it is judged by.</p>
   </div>
 </section>
 
@@ -301,7 +301,7 @@
     <header class="section-head reveal">
       <p class="eyebrow">How it works</p>
       <h2 id="works-h">Counted, gated, delivered</h2>
-      <p class="lede">A scan reads your tracked files once and writes a map Claude Code loads on its own. Four hooks keep it current and speak at the moments above. The scan runs on your machine, and anatomiya itself sends nothing anywhere.</p>
+      <p class="lede">A scan reads your tracked files once and writes a map Claude Code loads on its own. Its hooks keep it current and speak at the moments above. The scan runs on your machine, and anatomiya itself sends nothing anywhere.</p>
     </header>
 
     <div class="flow reveal">
@@ -310,7 +310,7 @@
         <ol>
           <li><strong>Collects the corpus</strong> from <code>git ls-files</code> and nothing else, so an <code>.env</code> or a key file never enters it, and leaves out fixture, vendor and build directories.</li>
           <li><strong>Finds the areas:</strong> any directory holding enough source.</li>
-          <li><strong>Parses each file once</strong> in a pool of child processes: <code>oxc-parser</code> for JavaScript and TypeScript, Ruby's own <code>prism</code>, and seven tree-sitter grammars for Python, PHP, Go, Java, C#, Rust and Kotlin.</li>
+          <li><strong>Parses each file once</strong> in a pool of child processes: <code>oxc-parser</code> for JavaScript and TypeScript, Ruby's own <code>prism</code>, seven tree-sitter grammars for Python, PHP, Go, Java, C#, Rust and Kotlin, and a text reader for 274 more languages.</li>
           <li><strong>Counts per area</strong> across {{dimensions}} dimensions, plus one pass over <code>git log</code> for who wrote what and which files change together.</li>
           <li><strong>Applies the gates,</strong> and prints whatever fails one as a count.</li>
           <li><strong>Writes the map</strong> into <code>.claude/rules/</code>, each file's body forty lines at most, and the facts, the pin and the code index beside it.</li>
@@ -322,7 +322,7 @@
           <li><code class="hook">refresh</code> looks in the background when a session starts and whenever HEAD moves, and rescans where anything the map depends on changed.</li>
           <li><code class="hook">echo</code> hands the overview back once the model has read on past its last copy.</li>
           <li><code class="hook">notice</code> speaks before a Write, an Edit or a notebook edit, only where the history or the test layout has something to say about that path.</li>
-          <li><code class="hook">reuse</code> asks one subagent for a function that already does the job when a turn adds code.</li>
+          <li><code class="hook">reuse</code> asks one subagent for a function that already does the job when a turn adds code, and hands back the new lines that break a rule your code never breaks.</li>
           <li><code class="hook">check</code> runs the same counts at the merge base and in the working tree, and reports what the branch introduced.</li>
         </ol>
       </div>
@@ -385,19 +385,22 @@
           <div><dt><code>/anatomiya:check</code></dt><dd>reports what the branch broke, as MUST-FIX, FIX or NIT</dd></div>
           <div><dt><code>/anatomiya:find</code></dt><dd>looks a job up in the code index</dd></div>
           <div><dt><code>/anatomiya:pin</code></dt><dd>accepts the current code as the baseline, by hand</dd></div>
-          <div><dt><code>/anatomiya:doctor</code></dt><dd>says which parser engines loaded</dd></div>
+          <div><dt><code>/anatomiya:doctor</code></dt><dd>says which version runs, and whether git and each parser engine load</dd></div>
           <div><dt><code>/anatomiya:setup</code></dt><dd>installs the parser packages where an install stopped short</dd></div>
         </dl>
       </div>
     </div>
 
     <details class="more reveal">
-      <summary>Run it without Claude Code, or in CI</summary>
-      <div class="term"><pre><code>git clone https://github.com/crisnahine/anatomiya
-cd anatomiya &amp;&amp; npm install --ignore-scripts
-node plugins/anatomiya/bin/anatomiya.mjs scan /path/to/your/repo
-node plugins/anatomiya/bin/anatomiya.mjs check /path/to/your/repo --format github</code></pre><button class="copy" type="button">Copy</button></div>
-      <p><code>--format github</code> prints one annotation per finding, and <code>--format json</code> gives a job the same answer as a record. Cursor and GitHub Copilot get the same map with <code>scan --targets cursor,copilot</code>, without the hooks.</p>
+      <summary>Run it without Claude Code</summary>
+      <div class="term"><pre><code>{{block README.md "Install options and configuration" 0}}</code></pre><button class="copy" type="button">Copy</button></div>
+      <p>Cursor and GitHub Copilot get the same map with <code>scan --targets cursor,copilot</code>, without the hooks.</p>
+    </details>
+
+    <details class="more reveal">
+      <summary>Run it in CI</summary>
+      <div class="term"><pre><code>{{block docs/usage.md "In CI" 0}}</code></pre><button class="copy" type="button">Copy</button></div>
+      <p>A GitHub Actions job for pull requests. It counts the map at the base and judges the branch against it: scanned on the branch, the branch's own code would be in the counts. It prints one annotation per finding and stays green whatever it finds.</p>
     </details>
 
     <details class="more reveal">
@@ -418,9 +421,9 @@ node plugins/anatomiya/bin/anatomiya.mjs check /path/to/your/repo --format githu
     <ul class="limits reveal">
       <li><strong>It does not catch bugs.</strong> Of 317 defect comments measured across ten repositories, 1 was preventable by a map like this one. It catches code that works and does not belong.</li>
       <li><strong>It is not a linter.</strong> It enforces nothing, and a rule your linter already enforces is wasted in the map.</li>
-      <li><strong>A directory's file loads on a read.</strong> An agent that only greps and runs <code>cat</code> gets the overview and not the directory's file.</li>
-      <li><strong>A habit that just changed can lag.</strong> A ship-together rule stays until the newest changes outweigh it.</li>
-      <li><strong>Some lines are fixed sentences.</strong> Every overview asks Claude to read before editing, to look instead of guessing, and to finish the change; the usage guide lists each one and what it rests on.</li>
+      <li><strong>A directory's file loads on a read.</strong> The Read tool counts, and so does a write or an edit from Claude Code 2.1.288, once it is made, and a plain <code>cat</code>, <code>head</code> or <code>grep</code> of one file from 2.1.293. An agent that only searches directories gets the overview and not the directory's file.</li>
+      <li><strong>A habit that just changed can lag.</strong> A ship-together rule stays until a new file lands without its companion.</li>
+      <li><strong>Some lines are fixed sentences.</strong> Every overview asks Claude to read before editing, to look instead of guessing, to search before writing a new function, to finish the change, and to report its work as it happened; the usage guide lists each one and what it rests on.</li>
     </ul>
   </div>
 </section>
@@ -432,12 +435,12 @@ node plugins/anatomiya/bin/anatomiya.mjs check /path/to/your/repo --format githu
       <h2 id="faq-h">Questions you should ask first</h2>
     </header>
     <div class="faq reveal">
-      <details><summary>Does it send my code anywhere?</summary><p>No. It runs on your machine. The only command that goes online is <code>/anatomiya:setup</code>, which installs the parser packages from npm. The reuse search is an ordinary subagent in your own session.</p></details>
+      <details><summary>Does it send my code anywhere?</summary><p>No. It runs on your machine. Two commands can go online: <code>/anatomiya:setup</code> installs the parser packages from npm, and in a shallow or partial clone <code>/anatomiya:check</code> fetches what it lacks of the base commit from the clone's own remote. The reuse search is an ordinary subagent in your own session.</p></details>
       <details><summary>Will it block a commit or a merge?</summary><p>No. Nothing it writes blocks a commit, a push or a merge. <code>check</code> reports, and you decide.</p></details>
-      <details><summary>What if the map says something wrong?</summary><p>Every rule carries its evidence, and every overview tells Claude that where the map and the code disagree, the code is right. The map rebuilds itself on the next checkout or pull. Where a line is wrong, an issue with the line and its directory is the fastest fix.</p></details>
-      <details><summary>Which languages?</summary><p>JavaScript, TypeScript, JSX, Flow, Ruby and Rails in depth, and the script blocks of Vue and Svelte. Python, PHP, Go, Java, C#, Rust and Kotlin get the layout, their tests, the code index and a few habits each, and the views written in ERB, HAML, Slim, Blade, Razor, Jinja, Twig and Go templates get the reuse check.</p></details>
-      <details><summary>Does it work outside Claude Code?</summary><p>Cursor and GitHub Copilot get the same map, written where each one reads it. The hooks are Claude Code's, so those tools get the map and not the notice, the reuse check or the background refresh.</p></details>
-      <details><summary>What does it cost?</summary><p>It is free and MIT licensed. What you pay is tokens: the overview on every session, 2.3 to 3.4 KB on the repositories measured, a directory's file when Claude opens a file there, and one subagent on each turn that adds code.</p></details>
+      <details><summary>What if the map says something wrong?</summary><p>Every rule carries its evidence. Where the map and the code disagree, the code is right: the <code>echo</code> hook tells Claude so each time it hands the overview back, and the Cursor and Copilot overviews say it themselves. The map rebuilds itself on the next checkout or pull. Where a line is wrong, an issue with the line and its directory is the fastest fix.</p></details>
+      <details><summary>Which languages?</summary><p>JavaScript, TypeScript, JSX, Flow, Ruby and Rails in depth, and the script blocks of Vue and Svelte. Python, PHP, Go, Java, C#, Rust and Kotlin get the layout, their tests, the code index and a few habits each. 274 more languages, from C, C++, Swift and shell to COBOL, are read as text: they get the layout, their tests and the code index, and twenty of them one to six habits each. The views written in ERB, HAML, Slim, Blade, Razor, Jinja, Twig and Go templates get the reuse check too.</p></details>
+      <details><summary>Does it work outside Claude Code?</summary><p>Cursor and GitHub Copilot get the same map, written where each one reads it. The hooks are Claude Code's, so those tools get the map and not the notice, the end-of-turn checks or the background refresh.</p></details>
+      <details><summary>What does it cost?</summary><p>It is free and MIT licensed. What you pay is tokens: the overview on every session, 2.2 to 3.8 KB on the repositories measured, a directory's file when Claude opens a file there, and one subagent on each turn that adds code. Over the fourteen tasks the median session took about a minute longer, and a turn that only pasted code took 122 s against 14 s.</p></details>
     </div>
   </div>
 </section>

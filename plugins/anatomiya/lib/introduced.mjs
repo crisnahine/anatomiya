@@ -15,9 +15,9 @@ import { claimFor } from "./dimensions-naming.mjs";
 import { encode } from "./encode.mjs";
 import { statedSide } from "./slot.mjs";
 import { engineOf, spokenIn } from "./langs.mjs";
-import { groupKey, isLearnedItself, reachesThrough, sameConstant } from "./reduce.mjs";
+import { declaredAs, groupKey, isLearnedItself, reachesThrough, sameConstant } from "./reduce.mjs";
 import { lineAt, lineStarts } from "./symbols.mjs";
-import { asks, collectHits, dimensionsFor, fileContext, isFunctionLike, walk } from "./walk.mjs";
+import { asks, collectHits, declName, dimensionsFor, fileContext, isClass, isFunctionLike, walk } from "./walk.mjs";
 
 /**
  * The sites `head` holds that the branch introduced, judged against `base` or
@@ -77,7 +77,7 @@ export function newlyIntroduced({
 
 /**
  * The superclass each class in one revision names, per learned row, keyed by
- * the class's own qualified name.
+ * the class's own qualified name, with the scopes that name is looked up in.
  *
  * The fold follows a chain through every class its area declares, and the
  * check holds only the map's `reaches` for the classes it did not read. A base
@@ -86,11 +86,12 @@ export function newlyIntroduced({
  */
 export function declaredParents({ path, lang, frameworks, capabilities, rows, head }) {
   const out = new Map();
-  for (const dim of dimensionsFor(spokenIn(lang, head.facets), { frameworks, capabilities, rows: rows ?? ALL_DIMENSIONS })) {
-    if (!dim.learnedClasses || dim.groupedSites) continue;
+  const learners = dimensionsFor(spokenIn(lang, head.facets), { frameworks, capabilities, rows: rows ?? ALL_DIMENSIONS }).filter((dim) => dim.learnedClasses && !dim.groupedSites);
+  const hits = hitsOf(learners, head.program, fileContext({ rel: path, lang, source: head.source, comments: head.comments, facets: rowFacets(lang, head.facets) }));
+  for (const dim of learners) {
     const parents = new Map();
-    for (const hit of hitsOf(dim, head.program, fileContext({ rel: path, lang, source: head.source, comments: head.comments, facets: rowFacets(lang, head.facets) }))) {
-      if (typeof hit.self === "string" && typeof hit.class === "string" && !parents.has(hit.self)) parents.set(hit.self, hit.class);
+    for (const hit of hits[dim.key] ?? []) {
+      if (typeof hit.self === "string" && typeof hit.class === "string" && !parents.has(hit.self)) parents.set(hit.self, { base: hit.class, nesting: hit.nesting });
     }
     if (parents.size) out.set(dim.key, parents);
   }
@@ -108,15 +109,33 @@ export function declaredParents({ path, lang, frameworks, capabilities, rows, he
  * line added to its body, and the untouched declaration came back as new.
  * `reader` is the revision as `readerOf` reads it, which a caller judging many
  * sites of one file passes so the file is read once.
+ *
+ * A named function or class is its name alone, as it is in every row whose site
+ * is the name: identified by its text, an old function came back as the
+ * branch's own for one parameter added to it.
  */
 export function siteIdentity(keyPath, key, node, source, reader = readerOf(source)) {
+  const declared = declaredName(node);
+  if (declared !== null) return fingerprint(keyPath, key, node.type, `declares ${declared}`);
   return fingerprint(keyPath, key, node.type, (located(node) ? reader.withoutBodies(node) : "") || node.name || "");
 }
 
 /** Whether the parser reported offsets for a node; prism reports none (B5). */
 const located = (node) => typeof node.start === "number" && typeof node.end === "number";
 
-const isBodied = (n) => (isFunctionLike(n) || n.type === "ClassDeclaration" || n.type === "ClassExpression") && n.body && located(n.body);
+/**
+ * The name of the function or class a site is, exported or bound to a variable
+ * or a member, or null where the site is anything else or has no name.
+ */
+function declaredName(node) {
+  let n = node;
+  if (/^Export(?:Named|Default)Declaration$/.test(n.type ?? "")) n = n.declaration;
+  if (n?.type === "VariableDeclaration") n = n.declarations.length === 1 ? n.declarations[0] : null;
+  if (n?.type === "VariableDeclarator") return n.init && (isFunctionLike(n.init) || isClass(n.init)) ? declName(n) : null;
+  return n && (isFunctionLike(n) || isClass(n)) ? declName(n) : null;
+}
+
+const isBodied = (n) => (isFunctionLike(n) || isClass(n)) && n.body && located(n.body);
 
 /**
  * One revision's text as its sites read it, each part built on first use.
@@ -311,37 +330,56 @@ const isOmission = (hit) => hit.class === undefined || hit.class === null;
  */
 export const rowFacets = (lang, facets) => (engineOf(lang) === "prism" ? null : facets);
 
-/** One row's hits on one tree as the scan collects them. */
-function hitsOf(dim, program, extra, { keepNode = false } = {}) {
+/**
+ * Each row's hits on one tree, by key, as the scan collects them: in one walk
+ * they share, since a walk a row took seven seconds over a file of 12,000
+ * lines. The rows of one file are all one engine's.
+ */
+function hitsOf(rows, program, extra, { keepNode = false } = {}) {
   // A row that threw and a row that found nothing both leave no key, and both leave this file without its findings.
-  return collectHits(program, [dim], extra, { walker: walkFor(dim), keepNode })[dim.key] ?? [];
+  return rows.length === 0 ? {} : collectHits(program, rows, extra, { walker: walkFor(rows[0]), keepNode });
+}
+
+/**
+ * The rows with something to enforce on one file: the ones the scan ran on it,
+ * JSX rows included where the head's tree holds JSX under a `.js` name.
+ *
+ * A tree that came back from the Flow retry has its annotations blanked, so
+ * the dimensions whose question is the annotation would report a site
+ * beside the line that satisfies it. The scan drops them for such a file and
+ * this has to agree, or the map and the check disagree about the same file.
+ */
+function rowsAsked({ lang, facets, frameworks, capabilities, rows, stripped, rel }, { sides, learned, kinds }) {
+  return dimensionsFor(spokenIn(lang, facets), { frameworks, capabilities, rows: rows ?? ALL_DIMENSIONS }).filter((dim) => {
+    if (!asks(dim, { lang, facets, stripped, rel })) return false;
+    // A learned row with no class the map may state has no sentence to
+    // enforce: every hit is a vote, and a vote is not a finding.
+    if (dim.learnedClasses && !enforceableClass(dim, learned.get(dim.key))) return false;
+    // The map's class was learned over one kind of file, so judging the other
+    // kind by it is the pooling the narrowing exists to stop. A record with no
+    // learned kind is an older scan, which narrowed nothing.
+    if (dim.splitBy && kinds.has(dim.key) && dim.splitBy({ facets }) !== kinds.get(dim.key)) return false;
+    // A map written when the row still had an inverse stated it; judged as the
+    // claim, the area's own majority would be the finding. An inverse that is
+    // stated and never judged breaks on nothing.
+    return sides.get(dim.key) !== "counter" || (typeof dim.counterClaim === "string" && !dim.counterUnjudged);
+  });
 }
 
 function breakingSites(program, source, lang, keyPath, { polarity, copies = new Map(), frameworks, capabilities, rows, comments = [], stripped = false, rel = null, facets = null }) {
-  const { sides, learned, kinds, qualified, stated, reaching = new Map(), parents = new Map() } = polarity;
+  const { sides, learned, qualified, stated, reaching = new Map(), parents = new Map() } = polarity;
   const out = [];
   // One reading and one index of line starts per revision, built on the first site that asks.
   const reader = readerOf(source, program);
   const lines = lazyLines(source, reader);
-  // A tree that came back from the Flow retry has its annotations blanked, so
-  // the dimensions whose question is the annotation would report a site
-  // beside the line that satisfies it. The scan drops them for such a file and
-  // this has to agree, or the map and the check disagree about the same file.
-  // The rows are the ones the scan ran on this file, JSX rows included where
-  // the head's tree holds JSX under a `.js` name.
-  for (const dim of dimensionsFor(spokenIn(lang, facets), { frameworks, capabilities, rows: rows ?? ALL_DIMENSIONS })) {
-    if (!asks(dim, { lang, facets, stripped, rel: rel ?? keyPath })) continue;
-    // A learned row with no class the map may state has no sentence to
-    // enforce: every hit is a vote, and a vote is not a finding.
+  const asked = rowsAsked({ lang, facets, frameworks, capabilities, rows, stripped, rel: rel ?? keyPath }, polarity);
+  // A dimension that throws on this program loses its own findings for this
+  // file. Both sides of the comparison run the same dimensions over the same
+  // shapes, so a failure that is not symmetric can only lose a finding, never
+  // manufacture one. The hits are the scan's own, so the check reads what the map was counted from.
+  const hitsBy = hitsOf(asked, program, fileContext({ rel, lang, source, comments, facets: rowFacets(lang, facets) }), { keepNode: true });
+  for (const dim of asked) {
     const cls = learned.get(dim.key);
-    if (dim.learnedClasses && !enforceableClass(dim, cls)) continue;
-    // The map's class was learned over one kind of file, so judging the other
-    // kind by it is the pooling the narrowing exists to stop. A record with no
-    // learned kind is an older scan, which narrowed nothing.
-    if (dim.splitBy && kinds.has(dim.key) && dim.splitBy({ facets }) !== kinds.get(dim.key)) continue;
-    // A map written when the row still had an inverse stated it; judged as the
-    // claim, the area's own majority would be the finding.
-    if (sides.get(dim.key) === "counter" && typeof dim.counterClaim !== "string") continue;
     const counter = sides.get(dim.key) === "counter";
     const found = [];
     // A site that is the very class the area learned cannot inherit itself, so
@@ -350,7 +388,7 @@ function breakingSites(program, source, lang, keyPath, { polarity, copies = new 
     const chain = dim.learnedClasses ? chainOf(cls, reaching.get(dim.key), parents.get(dim.key)) : null;
     const conformingOf = (hit) =>
       dim.learnedClasses
-        ? sameConstant(hit.class, cls, hit.nesting) || isLearnedItself(hit, cls) || reachesThrough(hit.class, cls, chain)
+        ? sameConstant(hit.class, cls, hit.nesting) || isLearnedItself(hit, cls) || reachesThrough(declaredAs(hit.class, hit.nesting, chain, hit.self), cls, chain)
         : hit.conforming;
     const site = (hit, fp = siteIdentity(keyPath, dim.key, hit.node || {}, source, reader)) => {
       const node = hit.node || {};
@@ -367,6 +405,7 @@ function breakingSites(program, source, lang, keyPath, { polarity, copies = new 
         fp,
       };
       wholeText.set(found, text);
+      if (located(node) && declaredName(node) !== null) signatureOf.set(found, reader.withoutBodies(node));
       if (located(node)) contextOf.set(found, lines().around(node.start, node.end));
       return found;
     };
@@ -374,11 +413,7 @@ function breakingSites(program, source, lang, keyPath, { polarity, copies = new 
     // walk is over: one include out of two matching is the body conforming, and
     // reporting per constant would charge the author twice for one class.
     const bodies = dim.groupedSites ? new Map() : null;
-    // A dimension that throws on this program loses its own findings for this
-    // file. Both sides of the comparison run the same dimensions over the same
-    // shapes, so a failure that is not symmetric can only lose a finding, never
-    // manufacture one. The hits are the scan's own, so the check reads what the map was counted from.
-    for (const hit of hitsOf(dim, program, fileContext({ rel, lang, source, comments, facets: rowFacets(lang, facets) }), { keepNode: true })) {
+    for (const hit of hitsBy[dim.key] ?? []) {
       if (bodies) {
         const key = groupKey(hit, bodies.size);
         if (bodies.has(key)) bodies.get(key).push(hit);
@@ -386,11 +421,13 @@ function breakingSites(program, source, lang, keyPath, { polarity, copies = new 
         continue;
       }
       // Every copy of a body-judging row is kept, conforming or not, in walk
-      // order per identity, declaration and opening line.
+      // order per identity, declaration and opening line. A function its name
+      // identifies opens on its signature, which an edit moves and the name does not.
       let copy = null;
       if (dim.judgesBody && located(hit.node)) {
         const fp = siteIdentity(keyPath, dim.key, hit.node, source, reader);
-        const at = `${fp}\0${hit.where ?? ""}\0${lines().around(hit.node.start, hit.node.start)}`;
+        const opens = declaredName(hit.node) === null ? lines().around(hit.node.start, hit.node.start) : "";
+        const at = `${fp}\0${hit.where ?? ""}\0${opens}`;
         copy = { fp, text: reader.slice(hit.node.start, hit.node.end), site: null };
         if (copies.has(at)) copies.get(at).push(copy);
         else copies.set(at, [copy]);
@@ -430,11 +467,15 @@ function breakingSites(program, source, lang, keyPath, { polarity, copies = new 
 /**
  * One parent map for `reachesThrough`: each class the map recorded as reaching
  * the learned base is one step from it, and what the branch declares replaces
- * that, since a branch can move a class off the base as well as add one.
+ * that, since a branch can move a class off the base as well as add one. Each
+ * base the branch names is the class it means there, as the fold spells it.
  */
 function chainOf(learned, reaching = new Set(), declared = new Map()) {
   const chain = new Map([...reaching].map((c) => [c, learned]));
-  for (const [self, parent] of declared) chain.set(self, parent);
+  const known = new Set([...reaching, ...declared.keys()]);
+  for (const [self, { base, nesting }] of declared) {
+    chain.set(self, sameConstant(base, learned, nesting) ? learned : declaredAs(base, nesting, known, self));
+  }
   return chain;
 }
 
@@ -463,6 +504,8 @@ function chainOf(learned, reaching = new Set(), declared = new Map()) {
  * own text, which is what the identity alone matched before. A copy whose body
  * the branch edited matches neither of the first two and is taken by the name
  * around it last, so a new copy of the same shape elsewhere is the one left.
+ * Two functions of one name share an identity whatever their parameters, so the
+ * one whose signature stands is taken before that.
  *
  * A row that judges the body cannot be matched by name or count, since which
  * copy breaks is the question. Its alike copies, conforming or not, are
@@ -501,6 +544,7 @@ function byIdentity(head, base) {
   for (const key of [
     (f) => `${f.fp}\0${f.where ?? ""}\0${wholeText.get(f)}`,
     (f) => (contextOf.has(f) ? `${f.fp}\0${contextOf.get(f)}` : null),
+    (f) => (signatureOf.has(f) ? `${id(f)}\0${f.where ?? ""}\0${signatureOf.get(f)}` : null),
     (f) => `${id(f)}\0${f.where ?? ""}`,
   ]) {
     const copies = new Map();
@@ -592,6 +636,9 @@ function fingerprint(path, key, kind, text) {
 // alike copies apart by. Beside the site rather than on it, so the record the
 // caller reads keeps the shape it had.
 const contextOf = new WeakMap();
+
+// The text a named function or class is written with, its bodies left out, which its identity does not hold.
+const signatureOf = new WeakMap();
 
 // The sites of a body-judging row, whose identity leaves out what the row
 // judges, so the whole text has to stand beside it.

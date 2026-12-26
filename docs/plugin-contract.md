@@ -713,8 +713,9 @@ so a number there is one more thing to keep in step and one more thing to mistak
 Not required (section 6).
 
 **Hooks use shell form with a quoted variable and a short timeout.** `plugins/anatomiya/hooks/hooks.json`
-runs `node "${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs" echo` on three events and the same binary's `notice`
-verb on `PreToolUse`, both with `"timeout": 5`, and its `reuse` verb on `Stop` with `"timeout": 15`. The quoting is what shell
+runs `node "${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs" refresh` on `SessionStart` and `FileChanged`, and the same
+binary's `echo` verb on `UserPromptSubmit`, `PostToolUse` and `PostToolUseFailure`, and its `notice` and `allow`
+verbs on `PreToolUse`, each with `"timeout": 5`, and its `reuse` verb on `Stop` with `"timeout": 15`. The quoting is what shell
 form requires (section 3), so this is correct as written. Two things are worth knowing rather than fixing:
 exec form with `args` is what the documentation prefers for any hook that references a path placeholder
 (hooks.md L458, L596), and 5 and 15 seconds are deliberate reductions from the 600-second default.
@@ -725,23 +726,39 @@ everything, as the `UserPromptSubmit` entry in the same file does.
 **`PreToolUse` matches `"Write|Edit|NotebookEdit"`.** Read as a list of names rather than as a pattern:
 measured on 2.1.250, a matcher holding only names and pipes takes a fast path that splits on `|` or `,`
 and compares exact strings, and only a matcher carrying some other character is compiled as an unanchored
-regular expression. The comparison is case sensitive, so `"write"` matches nothing.
+regular expression. The comparison is case sensitive, so `"write"` matches nothing. The second `PreToolUse`
+entry matches `mcp__anatomiya__find`, the plugin's own tool, and `FileChanged` matches
+`^(HEAD|index|tables\.list)$`, a pattern over the file's name.
 
-**Components sit in `commands/`, not `skills/`.** The anatomiya plugin has `bin/`, `commands/` and `hooks/`
-and no `skills/` directory. Both load, but the documentation calls `commands/` "Skills as flat Markdown
+**`hooks.json` names a module, `"modules": ["./register.mjs"]`.** Claude Code 2.1.287 and newer loads it, and an
+older build ignores the key and runs the command hooks as before (F32). Where a scan left
+`.claude/anatomiya/index.json.gz`, it registers one tool when a session starts: `find`, whose full name is
+`mcp__anatomiya__find` and whose input is `words`.
+
+**`plugin.json` declares one option under `userConfig`:** `reuse_check`, a boolean that is on by default. Claude
+Code hands it to the hooks as `CLAUDE_PLUGIN_OPTION_REUSE_CHECK`, and `false`, `0`, `no` or `off` there ends the
+search for existing functions at the end of a turn and nothing else (A137). `doctor` reads it as
+`${user_config.reuse_check}`.
+
+**Three variables of Claude Code's are read:** `CLAUDE_PLUGIN_ROOT`, in the hook and command lines,
+`CLAUDE_PLUGIN_DATA`, where the echo keeps its batch claims, and `CLAUDE_PLUGIN_OPTION_REUSE_CHECK`.
+
+**Components sit in `commands/`, not `skills/`.** The anatomiya plugin has `bin/`, `commands/` and `hooks/`,
+beside its own `lib/`, `grammars/` and `assets/`, and no `skills/` directory. The six commands are `check`,
+`doctor`, `find`, `pin`, `scan` and `setup`. `pin` and `setup` carry `disable-model-invocation: true` (E18), and
+`check`, `doctor` and `find` pre-approve their own command through `allowed-tools` (F31). Both load, but the documentation calls `commands/` "Skills as flat Markdown
 files" and says "Use `skills/` for new plugins" (plugins-reference.md L894).
 
 **`bin/` is populated.** Its contents become bare commands on the Bash tool's `PATH` for every session where
 the plugin is enabled (L903). Nothing in the manifest declares this and nothing warns about it.
 
-**No lockfile sits at either plugin root**, so the automatic `npm ci --ignore-scripts` (L788-803) never runs
-for either: the install is per-plugin-root, and this repository keeps its single lockfile at the marketplace
-root because the plugins are npm workspaces. `/anatomiya:setup` is what installs the parser, which is what
-the README has always said. Under the previous layout the plugin root was the repository root, the lockfile
-was there, and the `node_modules/` seen in the cache directory above was that automatic install.
+**A lockfile sits at the plugin root**, `plugins/anatomiya/package-lock.json`, so the automatic
+`npm ci --ignore-scripts` (L788-803) runs when the plugin is installed (B35). The install is per-plugin-root and
+the plugins are npm workspaces, whose one lockfile npm keeps at the marketplace root, so `npm run lock:plugin`
+writes the plugin's own from that one. `/anatomiya:setup` is for an install that did not run or did not finish.
 
-**Neither manifest declares a single component path field.** Both are pure metadata, which matches 59 of the
-65 manifests surveyed in section 2.
+**The manifest declares no component path field**, which matches 59 of the 65 manifests surveyed in section 2.
+Beside the metadata it holds `userConfig` alone.
 
 ## What could not be verified
 

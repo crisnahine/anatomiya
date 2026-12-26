@@ -30,7 +30,7 @@ test("any parse, corpus and roster a scan can report keeps the overview to forty
         const lines = out.trimEnd().split("\n");
         assert.ok(lines.length <= 40, `${lines.length} lines`);
         assert.match(out, /^Read a file before editing it: /m);
-        assert.match(out, /^When a change is asked for, /m);
+        assert.match(out, /^Before writing new code, .*When a change is asked for, /m);
         assert.match(out, new RegExp(`^## Areas \\(${areas.length}\\)$`, "m"));
         assert.match(out, /^Generated files: \d+ under/m);
         // A scan counts untracked files only where it found no tracked ones, so a roster and untracked files never meet.

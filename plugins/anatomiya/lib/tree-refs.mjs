@@ -3,21 +3,22 @@
  * it defines, read off the plain tree `tree-walk.mjs` copies. `refs.mjs` turns
  * each reference into the file it names.
  *
- * A reference is `{ name, stems?, exact?, dir?, lookup?, type?, in?, global?, extension?, member?, bare? }`:
+ * A reference is `{ name, stems?, exact?, dir?, lookup?, type?, in?, global?, extension?, args?, member?, bare? }`:
  * `stems` are paths without an extension to try in order, matched whole where
  * `exact` and as a path's tail elsewhere; `dir` with `lookup` is a directory
  * whose file defining that name is the one meant, as a Go package or a Kotlin
  * package's function is; `type` is a C# type, found by the file that declares
  * it, `in` the namespace a `using static` names it in; `global` is a PHP
- * function, which PHP loads for every file, and `extension` a C# extension
- * method, which a call on any value of its type reaches. `name` is what the
+ * function, which PHP loads for every file, `in` the namespace it is written
+ * or imported with where it is, and `extension` a C# extension
+ * method, which a call on any value of its type with `args` arguments reaches. `name` is what the
  * roster prints, and `bare` replaces it where the file found does not define
  * `member`. What each language writes is in
  * `docs/research/what-an-import-names-in-each-language.md`.
  */
 import { posix } from "node:path";
 
-import { assertKeyed, hostedBy } from "./langs.mjs";
+import { assertKeyed, hostedBy, idSet } from "./langs.mjs";
 import { dirOf } from "./paths.mjs";
 import { commentAbove, docLine, lineStarts, paramsText, symbol } from "./symbols.mjs";
 import { SHAPES } from "./tree-shapes.mjs";
@@ -190,7 +191,9 @@ function useLeaves(node, prefix, out, s) {
     for (const child of node.children) useLeaves(child, prefix, out, s);
   } else if (is(node, s.refAs)) {
     const path = fieldOf(node, s.refPath);
-    if (path) out.push([...prefix, ...leaves(path)]);
+    const segments = path ? [...prefix, ...leaves(path)] : [];
+    // `a::{self as b}` is `a` too.
+    if (path) out.push(prefix.length > 0 && segments.at(-1) === "self" ? segments.slice(0, -1) : segments);
   } else if (is(node, s.refSelf) && prefix.length > 0) {
     out.push(prefix);
   } else if (!is(node, s.refWildcard) && !is(node, s.comment)) {
@@ -266,24 +269,33 @@ function rust(node, refs, file, rel, s) {
   }
 }
 
+/** A PHP function written or imported with its namespace, which is empty for `\strlen`. */
+const functionIn = (segments) => ({ name: segments.at(-1), global: segments.at(-1), in: segments.slice(0, -1).join(".") });
+
 function php(node, refs, file, rel, s) {
   if (is(node, s.refNamespace)) {
-    // The first a file declares: a file holding two is a bundle, which no autoloader reads by its path.
+    // The first a file declares: a file holding two is a bundle, which no autoloader reads by its path. `namespace {` has no name.
     const name = fieldOf(node, s.refName);
-    if (name && file.namespace === null) file.namespace = leaves(name).join(".");
+    file.within = name ? leaves(name).join(".") : "";
+    if (name && file.namespace === null) file.namespace = file.within;
   } else if (is(node, s.refUse)) {
     // `use function` and `use const` name what no autoloader maps to a file: a group says so once, a clause for itself.
-    const unmapped = (n) => n.tokens?.some((t) => t === s.refUnmapped.token || t === s.refUnmappedConst.token) === true;
-    if (unmapped(node)) return;
+    const marked = (n, by) => n.tokens?.includes(by.token) === true;
+    if (marked(node, s.refUnmappedConst)) return;
     const prefix = firstOf(node, s.refPrefix);
     const group = fieldOf(node, s.refGroup);
     const clauses = (group ?? node).children.filter((c) => is(c, s.refClause));
     for (const clause of clauses) {
-      if (unmapped(clause)) continue;
+      if (marked(clause, s.refUnmappedConst)) continue;
       const written = clause.children.find((c) => c.field !== s.refAlias && is(c, s.refWritten));
       if (!written) continue;
       const segments = [...(prefix ? leaves(prefix) : []), ...leaves(written)];
       const alias = fieldOf(clause, s.refAlias)?.text ?? segments.at(-1);
+      if (marked(node, s.refUnmapped) || marked(clause, s.refUnmapped)) {
+        file.functions.set(alias, functionIn(segments));
+        refs.push(functionIn(segments));
+        continue;
+      }
       // A PSR-4 prefix maps a namespace onto a directory spelled otherwise, `App\` onto `app/`: the tail past it is what a path holds.
       const stems = segments.length > 2 ? [segments.join("/"), segments.slice(1).join("/")] : [segments.join("/")];
       file.classes.set(alias, { name: segments.at(-1), stems });
@@ -297,16 +309,34 @@ function php(node, refs, file, rel, s) {
   } else if (is(node, s.refFunction)) {
     // A function is PHP's to load for every file, however deep the block it is declared in.
     const name = nameOf(node);
-    if (name) file.globals.add(name);
+    if (name) file.globals.push([file.within, name]);
   } else if (is(node, s.refCall)) {
-    // `money(2)`, or `\App\Support\money(2)`, whose namespace PHP looks the function up in first.
+    // `money(2)`, `\App\Support\money(2)`, or `\strlen($x)`, which is the built-in whatever a namespace declares.
     const callee = fieldOf(node, s.refCallee);
-    const name = is(callee, s.refBare) ? callee.text : is(callee, s.refQualified) ? callee.children.at(-1)?.text : null;
-    if (name) refs.push({ name, global: name });
+    if (is(callee, s.refBare)) refs.push(file.functions.get(callee.text) ?? { name: callee.text, global: callee.text });
+    else if (is(callee, s.refQualified)) {
+      // `P\all()` under `use GuzzleHttp\Promise as P` is in the namespace the import names, and `\P\all()` in no import's.
+      const [first, ...rest] = leaves(callee);
+      const rooted = callee.start !== callee.children[0]?.start;
+      const imported = rooted ? undefined : file.classes.get(first);
+      refs.push(functionIn(imported === undefined ? [first, ...rest] : [...imported.stems[0].split("/"), ...rest]));
+    }
   }
 }
 
+/** How many arguments a C# extension method takes past the value it is called on, as `[least, most]`, `most` null where its last takes any number. */
+function takes(params, s) {
+  const rest = params.children.filter((c) => is(c, s.refParam)).slice(1);
+  // A parameter ends in its name, or in the value it has where none is given. `params T[] rest` is written into the
+  // list itself, with no node of its own.
+  const least = rest.filter((p) => p.children.at(-1)?.field === s.name).length;
+  return [least, params.children.some((c) => c.field === s.name) ? null : rest.length];
+}
+
 function csharp(node, refs, file, rel, s) {
+  const typeNamed = (n) => (is(n, s.refGeneric) ? firstOf(n, s.refIdent) : is(n, s.refIdent) ? n : null)?.text;
+  const typed = node.field === s.refType || node.field === s.refReturns ? typeNamed(node) : undefined;
+  if (typed !== undefined) refs.push({ name: typed, type: typed });
   if (is(node, s.refUsing)) {
     const path = firstOf(node, s.refPathNodes);
     // An alias names one type or namespace under another name, which nothing below reads.
@@ -323,31 +353,35 @@ function csharp(node, refs, file, rel, s) {
     const object = fieldOf(node, s.refExpression);
     const name = fieldOf(node, s.refName);
     if (!is(name, s.refIdent)) return;
-    if (is(object, s.refIdent) && /^[A-Z]/.test(object.text)) {
-      refs.push({ name: `${object.text}.${name.text}`, bare: object.text, member: name.text, type: object.text });
-    } else if (object !== null && node.field === s.refCallee) {
-      // A call on a value: an extension method of that name, where the repository declares one. A call on
-      // `this` or `base`, which the tree writes with no node of its own, is the class's own method.
-      refs.push({ name: name.text, extension: name.text });
+    if (onType(object, s)) refs.push({ name: `${object.text}.${name.text}`, bare: object.text, member: name.text, type: object.text });
+  } else if (is(node, s.outputCall)) {
+    const callee = fieldOf(node, s.refCallee);
+    const object = is(callee, s.refAccess) ? fieldOf(callee, s.refExpression) : null;
+    const name = object && fieldOf(callee, s.refName);
+    // A call on a value: an extension method of that name, where the repository declares one. A call on
+    // `this` or `base`, which the tree writes with no node of its own, is the class's own method.
+    if (is(name, s.refIdent) && !onType(object, s)) {
+      refs.push({ name: name.text, extension: name.text, args: firstOf(node, s.outputArgs)?.children.filter((c) => is(c, s.argument)).length ?? 0 });
     }
-  } else if (is(node, s.refNew)) {
-    const type = fieldOf(node, s.refType);
-    if (is(type, s.refIdent)) refs.push({ name: type.text, type: type.text });
-  } else if (is(node, s.refBases)) {
-    for (const base of node.children) if (is(base, s.refIdent)) refs.push({ name: base.text, type: base.text });
+  } else if (is(node, s.refTypes)) {
+    for (const type of node.children.map(typeNamed)) if (type !== undefined) refs.push({ name: type, type });
   } else if (is(node, s.refMethod)) {
     // `this` on the first parameter makes the method callable on any value of that parameter's type.
-    const first = firstOf(fieldOf(node, s.params) ?? node, s.refParam);
+    const params = fieldOf(node, s.params);
     const name = nameOf(node);
-    if (name && first?.children.some((c) => is(c, s.refModifier) && c.text === "this")) file.extensions.add(name);
+    if (!name || !params || !firstOf(params, s.refParam)?.children.some((c) => is(c, s.refModifier) && c.text === "this")) return;
+    file.extensions.set(name, [...(file.extensions.get(name) ?? []), takes(params, s)]);
   }
 }
+
+// `Name.Trim()` is a call on the type `Name`, by the capital C# gives a type and no local.
+const onType = (object, s) => is(object, s.refIdent) && /^[A-Z]/.test(object.text);
 
 const READERS = { python, java, kotlin, go, rust, php, csharp };
 
 assertKeyed("READERS", READERS, hostedBy("tree-sitter"));
 
-const HASH_COMMENTS = new Set(["python", "php"]);
+const HASH_COMMENTS = idSet("HASH_COMMENTS", ["python", "php"], hostedBy("tree-sitter"));
 
 /** The name a method's container is known by: its class's, an `impl`'s type's past its path and type arguments, or a Go receiver's type's. */
 function containerOf(node, ctx, shapes) {
@@ -403,8 +437,8 @@ const sorted = (set) => [...set].sort();
 /**
  * `{ refs, defines }` for one plain tree, its `symbols` where `source` is the text the tree was read off, and where the language has them the facts that decide
  * which file a reference reaches: the namespace or package the file declares, for C# the ones it
- * opens with `using` or `global using` and the extension methods it declares, and for PHP the
- * functions it declares.
+ * opens with `using` or `global using` and the extension methods it declares with the arguments each takes, and for PHP the
+ * functions it declares, each with its namespace where that is not the file's.
  */
 export function treeRefs(program, lang, rel, source = null) {
   const read = READERS[lang];
@@ -422,8 +456,10 @@ export function treeRefs(program, lang, rel, source = null) {
     usings: [],
     globalUsings: [],
     namespace: null,
-    globals: new Set(),
-    extensions: new Set(),
+    functions: new Map(),
+    within: "",
+    globals: [],
+    extensions: new Map(),
   };
   walkTree(program, (node, ctx) => {
     if (declares.has(node.type)) {
@@ -449,7 +485,7 @@ export function treeRefs(program, lang, rel, source = null) {
     ...(file.usings.length ? { usings: file.usings } : {}),
     ...(file.globalUsings.length ? { globalUsings: file.globalUsings } : {}),
     ...(file.namespace !== null ? { namespace: file.namespace } : {}),
-    ...(file.globals.size ? { globals: sorted(file.globals) } : {}),
-    ...(file.extensions.size ? { extensions: sorted(file.extensions) } : {}),
+    ...(file.globals.length ? { globals: sorted(new Set(file.globals.map(([ns, name]) => (ns === (file.namespace ?? "") ? name : `${ns}\\${name}`)))) } : {}),
+    ...(file.extensions.size ? { extensions: Object.fromEntries(file.extensions) } : {}),
   };
 }

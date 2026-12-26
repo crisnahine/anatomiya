@@ -38,6 +38,8 @@ const SCENARIO_TIMEOUT_MS = 20 * 60 * 1000;
 
 /** Arm B runs without the plugin: no map and no hooks. */
 const PLUGIN_OFF = { b: { pluginDir: null } };
+/** With `--line` neither arm has it, and arm A holds the line. */
+const NO_PLUGIN = { a: { pluginDir: null }, ...PLUGIN_OFF };
 
 async function main(argv) {
   const args = parseScenarioArgs(argv);
@@ -64,6 +66,7 @@ async function main(argv) {
     said: run.said,
     engine: run.engine,
     versions: run.versions,
+    line: run.line,
     a: await scoreScenario(run.trials.a, scenario, run.frameworks),
     b: await scoreScenario(run.trials.b, scenario, run.frameworks),
   };
@@ -71,7 +74,7 @@ async function main(argv) {
   const out = args.out ?? join(results, "docs/measurements", `${scenario.name}.md`);
   const data = args.data ?? join(results, "docs/measurements/data", `${scenario.name}.json`);
   const shown = (p) => relative(results, p).split("\\").join("/");
-  const record = { scenario: shown(args.scenario), scenarioSha256, label, sha: run.sha, engine: result.engine, versions: run.versions, said: result.said };
+  const record = { scenario: shown(args.scenario), scenarioSha256, label, sha: run.sha, engine: result.engine, versions: run.versions, said: result.said, ...(run.line === null ? {} : { line: run.line }) };
   const writeJson = (path, value) => {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
@@ -97,17 +100,19 @@ async function runFresh(args, scenario) {
   if (!(facts.areas ?? []).some((a) => a.path === scenario.area)) die(`the map holds no area ${scenario.area}`);
 
   // The scenario's own name for the repository, never the path it sits at here.
-  const arms = await buildArms(args.repo, sha, { name: scenario.repo.split("/").at(-1) });
+  const line = args.line ?? null;
+  const arms = await buildArms(args.repo, sha, { name: scenario.repo.split("/").at(-1), line });
+  const perArm = line === null ? PLUGIN_OFF : NO_PLUGIN;
   const options = { ...args.engine, tools: SCENARIO_TOOLS, maxTurns: SCENARIO_MAX_TURNS, timeoutMs: SCENARIO_TIMEOUT_MS };
   let failed;
   try {
     const probeFile = scenario.probe ?? probeFileIn(args.repo, scenario.area);
-    const said = await verifyInjection(arms, probeFile, scenario.area, args.engine, console.log, PLUGIN_OFF);
-    const trials = await runTrials(arms, scenario.prompt, options, args.trials, console.log, PLUGIN_OFF);
+    const said = await verifyInjection(arms, probeFile, scenario.area, args.engine, console.log, perArm, line);
+    const trials = await runTrials(arms, scenario.prompt, options, args.trials, console.log, perArm);
     const ran = engineRan(args.engine, [...trials.a, ...trials.b]);
     if (ran.error) throw new Error(ran.error);
     if (ran.note) console.log(ran.note);
-    return { sha, said, engine: ran.engine, versions, trials, frameworks: facts.corpus?.frameworks ?? [], runs: 1 };
+    return { sha, said, engine: ran.engine, versions, line, trials, frameworks: facts.corpus?.frameworks ?? [], runs: 1 };
   } catch (err) {
     failed = err;
   } finally {
@@ -156,6 +161,7 @@ function readKept(paths, scenario, { file, digest }) {
     }
     if (engineOf(raw) !== engineOf(kept[0].raw)) die(`${path} ran on ${engineOf(raw)}, and the first on ${engineOf(kept[0].raw)}`);
     if (builtOf(raw) !== builtOf(kept[0].raw)) die(`${path} ran on ${builtOf(raw)}, and the first on ${builtOf(kept[0].raw)}`);
+    if ((raw.line ?? null) !== (kept[0].raw.line ?? null)) die(`${path} gave arm A another line than the first did`);
     if (needsFrameworks && !Array.isArray(raw.frameworks)) die(`${path} records no frameworks, which a dimension check reads`);
   }
   const [first] = kept.map((k) => k.raw);
@@ -164,6 +170,7 @@ function readKept(paths, scenario, { file, digest }) {
     said: first.said,
     engine: first.engine,
     versions: first.versions ?? null,
+    line: first.line ?? null,
     trials: { a: kept.flatMap((k) => k.raw.a), b: kept.flatMap((k) => k.raw.b) },
     frameworks: first.frameworks ?? [],
     runs: kept.length,

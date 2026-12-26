@@ -248,9 +248,10 @@ test("a segment mixing look-alike alphabets is still refused", () => {
   }
 });
 
-test("the grapheme segmenter is built on the first cap, not at import", () => {
+test("the grapheme segmenter is built on the first cap it can change, not at import nor for plain ASCII", () => {
   // Every hook process imports this module and most never cap anything; the
-  // segmenter cost 6.5 ms to build at load. A child process so the stub is in
+  // segmenter cost 6.5 ms to build at load, and ran over every path of a scan,
+  // nearly all of them ASCII. A child process so the stub is in
   // place before the one import: a second copy under a query string counts as
   // an uncalled module in the coverage merge.
   const url = new URL("../plugins/anatomiya/lib/encode.mjs", import.meta.url).href;
@@ -260,9 +261,12 @@ test("the grapheme segmenter is built on the first cap, not at import", () => {
     Intl.Segmenter = class extends Real { constructor(...a) { super(...a); built++; } };
     const m = await import(${JSON.stringify(url)});
     const out = { located: m.locator("x"), afterLocate: built };
+    out.abc = m.encode("abcdef", { max: 3 });
+    out.path = m.sanitisePath("src/" + "a".repeat(200) + ".ts");
+    out.afterAscii = built;
     const family = "\\u{1F468}\\u200d\\u{1F469}\\u200d\\u{1F467}";
     out.family = m.encode(family.repeat(3), { max: 2 });
-    out.abc = m.encode("abcdef", { max: 3 });
+    out.cafe = m.encode("caf\\u00e9s", { max: 4 });
     out.afterCaps = built;
     process.stdout.write(JSON.stringify(out));
   `;
@@ -273,8 +277,44 @@ test("the grapheme segmenter is built on the first cap, not at import", () => {
   assert.equal(out.afterLocate, 0, "importing and locating built a segmenter");
   const family = "\u{1F468}\u200d\u{1F469}\u200d\u{1F467}";
   assert.equal(out.family, encode(family.repeat(3), { max: 2 }));
-  assert.equal(out.abc, encode("abcdef", { max: 3 }));
+  assert.equal(out.cafe, "café…");
+  assert.equal(out.abc, "abc…");
+  assert.equal(out.path, `src/${"a".repeat(116)}…`);
+  assert.equal(out.afterAscii, 0, "plain ASCII built a segmenter");
   assert.equal(out.afterCaps, 1, "the segmenter is built once and kept");
+});
+
+test("a value is cut where a segmenter would cut it, whatever it is written in", () => {
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const cut = (s, max) => {
+    const graphemes = [...segmenter.segment(s)].map(({ segment }) => segment);
+    return graphemes.length <= max ? s : graphemes.slice(0, max).join("") + "…";
+  };
+  const pools = {
+    ascii: [..."abcXYZ019/_-. #>*+=`|<~!\"\\"],
+    accented: [..."éüñça", "q\u0301"],
+    cjk: [..."中文日本한"],
+    emoji: ["👩‍👩‍👧", "🇫🇷", "🎉", "👍🏽"],
+    control: ["\r\n", "\t", "\u0000", "\u200d", "\u007f", "\u001b"],
+    markup: ["<!--", "-->", "---", "~~~", "| ", "1. ", "# ", "<b>", "```"],
+  };
+  // A fixed sequence, so a failure is the same one on every run.
+  let seed = 7;
+  const below = (n) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  let cuts = 0;
+  for (const [name, own] of Object.entries(pools)) {
+    for (let i = 0; i < 200; i++) {
+      const raw = Array.from({ length: below(40) }, () => (below(3) === 0 ? pools.ascii[below(pools.ascii.length)] : own[below(own.length)])).join("");
+      // Uncapped, a value is what the encoder leaves of it, which the cap is then asked of.
+      const whole = encode(raw, { max: 10_000 });
+      for (const max of [1, 2, 7, 12, 30]) {
+        const said = encode(raw, { max });
+        assert.equal(said, cut(whole, max), `${name} at ${max}: ${JSON.stringify(raw)}`);
+        if (said !== whole) cuts++;
+      }
+    }
+  }
+  assert.ok(cuts > 1000, `only ${cuts} values were cut`);
 });
 
 test("no value carries a tag into a file the agent loads", () => {

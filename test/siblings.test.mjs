@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { RUNTIME_MODULES, commonImports, mostImported, specifierToFile } from "../plugins/anatomiya/lib/siblings.mjs";
+import { RUNTIME_MODULES, commonImports, mostCalled, mostImported, specifierToFile } from "../plugins/anatomiya/lib/siblings.mjs";
 import { goModules, workspacePackages } from "../plugins/anatomiya/lib/own-packages.mjs";
 import { buildIndex } from "../plugins/anatomiya/lib/code-index.mjs";
 import { doublingRatio, LINEAR } from "./growth.mjs";
@@ -162,6 +162,9 @@ test("an alias tail matches the file it names, and an ambiguous one matches noth
 
   const twice = corpus("src/utils/user.ts", "packages/web/utils/user.ts");
   assert.equal(specifierToFile("~/utils/user", "src/app.ts", twice), null, "two files answer, so none does");
+
+  const beside = corpus("src/utils/user.ts", "scripts/utils/user.sh", "db/utils/user.sql");
+  assert.equal(specifierToFile("@/utils/user", "src/app.ts", beside), "src/utils/user.ts", "an import names no shell or SQL file");
 });
 
 test("a bare package name is not a file in this repository", () => {
@@ -278,6 +281,57 @@ test("one importer naming a file twice is one importer", () => {
   assert.deepEqual(mostImported(new Set(["src/lib/a.ts"]), records, rels), [
     { name: "helper", file: "src/lib/a.ts", importers: 3 },
   ]);
+});
+
+/** A corpus of files with what each imports and defines, `[rel, imports, symbols]`, a test one where its name says so. */
+const called = (area, ...rows) => {
+  const records = new Map(rows.map(([rel, modules, defined = []]) => {
+    const r = record(rel, modules);
+    r.facets.symbols = defined.map(([name, kind]) => [name, kind, 1, null, "", null]);
+    return [rel, r];
+  }));
+  return mostCalled(new Set([...records.keys()].filter((rel) => rel.startsWith(area))), records, new Set(records.keys()));
+};
+
+test("the functions an area calls from elsewhere are named with their file, most callers first, and nothing else it takes in is", () => {
+  const http = { module: "~/lib/http", names: ["request"] };
+  const both = { module: "~/lib/http", names: ["request", "retry", "Client", "LIMIT"] };
+  const rows = called(
+    "src/pages/",
+    ["src/lib/http.ts", [], [["request", "fn"], ["retry", "fn"], ["rare", "fn"], ["Client", "class"], ["LIMIT", "const"]]],
+    ["src/pages/shared.ts", [], [["title", "fn"]]],
+    ...files(3, (i) => [`src/pages/p${i}.ts`, [both, { module: "./shared", names: ["title"] }]]),
+    ["src/pages/q.ts", [http, { module: "~/lib/http", names: ["rare"] }]],
+    ["src/other/r.ts", [{ module: "~/lib/http", names: ["rare"] }]],
+  );
+  assert.deepEqual(rows, [
+    { name: "request", file: "src/lib/http.ts", callers: 4 },
+    { name: "retry", file: "src/lib/http.ts", callers: 3 },
+  ]);
+});
+
+test("a default export is a function an area calls where the function the file is named for is one", () => {
+  const callers = (module) => files(3, (i) => [`src/pages/p${i}.ts`, [{ module, names: ["default"] }]]);
+  assert.deepEqual(called("src/pages/", ["src/lib/ready.ts", [], [["ready", "fn"]]], ...callers("~/lib/ready")), [{ name: "ready (default)", file: "src/lib/ready.ts", callers: 3 }]);
+  assert.deepEqual(called("src/pages/", ["src/lib/settings.ts", [], [["parse", "fn"]]], ...callers("~/lib/settings")), []);
+});
+
+test("a test's helper is named to an area of tests alone, and what the tests beside source call is not the source's", () => {
+  const helper = ["test/support.ts", [], [["makeUser", "fn"]]];
+  const lib = ["src/lib/http.ts", [], [["request", "fn"]]];
+  const uses = [{ module: "~/lib/http", names: ["request"] }, { module: "~/test/support", names: ["makeUser"] }];
+  assert.deepEqual(called("src/pages/", helper, lib, ["src/pages/a.ts", []], ...files(3, (i) => [`src/pages/p${i}.test.ts`, uses])), []);
+  assert.deepEqual(called("src/pages/", helper, ...files(3, (i) => [`src/pages/p${i}.ts`, [uses[1]]])), []);
+  assert.deepEqual(called("test/pages/", helper, lib, ...files(3, (i) => [`test/pages/p${i}.test.ts`, uses])), [
+    { name: "makeUser", file: "test/support.ts", callers: 3 },
+    { name: "request", file: "src/lib/http.ts", callers: 3 },
+  ]);
+});
+
+test("an area names eight of the functions it calls and no more", () => {
+  const names = files(9, (i) => `call${i}`);
+  const rows = called("src/pages/", ["src/lib/http.ts", [], names.map((name) => [name, "fn"])], ...files(3, (i) => [`src/pages/p${i}.ts`, [{ module: "~/lib/http", names }]]));
+  assert.deepEqual(rows.map((row) => row.name), names.slice(0, 8));
 });
 
 test("the same records read against another corpus resolve against that corpus", () => {
@@ -723,6 +777,26 @@ test("the area line and the code index count one helper's importers by one rule,
   ]);
 });
 
+test("one definition takes one row of the area line, under the name most files write it by", () => {
+  // Written `Query.from` where the module is aliased and `from` where it is imported. `Multiple.at` is a second
+  // definition, and neither row counts the other's files.
+  const util = "lib/query.kt";
+  const records = new Map([[util, { rel: util, lang: "kotlin", ok: true, facets: { testRunner: null, symbols: [["from", "fn", 1, null, "()", null], ["at", "fn", 2, null, "()", null], ["Multiple", "class", 4, null, null, null], ["at", "method", 5, "Multiple", "()", null]] } }]]);
+  const rels = new Set([util]);
+  const reaches = (n, name) => {
+    for (let i = 0; i < n; i++) {
+      const rel = `app/${name}${i}.ts`;
+      records.set(rel, { rel, lang: "js", ok: true, facets: { imports: [{ module: "../lib/query.kt", names: [name], relative: true }] } });
+      rels.add(rel);
+    }
+  };
+  reaches(4, "from");
+  reaches(3, "query.from");
+  reaches(5, "at");
+  reaches(3, "Multiple.at");
+  assert.deepEqual(mostImported(new Set([util]), records, rels).map((r) => [r.name, r.importers]), [["from", 7], ["at", 5], ["Multiple.at", 3]]);
+});
+
 test("a Ruby constant two files are autoloaded as, or one no file is, reaches nothing", () => {
   const rels = corpus("app/models/user.rb", "lib/user.rb", "app/lib/x.rb");
   const records = new Map();
@@ -968,13 +1042,56 @@ test("a PHP function called by name reaches the one file that defines it outside
   assert.deepEqual(mostImported(new Set(["app/helpers.php", "app/other.php"]), records, rels), [{ name: "money", file: "app/helpers.php", importers: 3 }]);
 });
 
+test("a PHP function is one of the caller's namespace, one of none, or the one the call or the import spells", () => {
+  const FN = "app/fn.php";
+  const callers = [0, 1, 2].map((i) => `src/c${i}.php`);
+  const importers = (ref, { declared = null, from = null, at = FN, callersAt = callers, as = "money" } = {}) => {
+    const rels = corpus(at, ...callersAt);
+    const ns = (namespace) => (namespace === null ? {} : { namespace });
+    const records = new Map([[at, treeRecord(at, [], ["money"], { globals: [as], ...ns(declared) })]]);
+    for (const rel of callersAt) records.set(rel, treeRecord(rel, [{ name: "money", global: "money", ...ref }], [], ns(from)));
+    return mostImported(new Set([at]), records, rels).map((row) => row.importers);
+  };
+  assert.deepEqual(importers({}, { from: "App.Web" }), [3], "a function in no namespace is seen from any");
+  assert.deepEqual(importers({}, { declared: "App.Web", from: "App.Web" }), [3]);
+  assert.deepEqual(importers({}, { declared: "App.Support", from: "App.Web" }), [], "a bare call never leaves its namespace for another");
+  assert.deepEqual(importers({ in: "App.Support" }, { declared: "App.Support", from: "App.Web" }), [3]);
+  assert.deepEqual(importers({ in: "Support" }, { declared: "App.Support", from: "App" }), [3]);
+  assert.deepEqual(importers({ in: "" }, { declared: "App.Web", from: "App.Web" }), [], "`\\money()` is the function in no namespace");
+  assert.deepEqual(importers({}, { declared: "App.Support", from: "App.Web", as: "\\money" }), [3], "in the second of its file's namespaces, which is none");
+  assert.deepEqual(importers({ in: "App.Text" }, { declared: "App.Support", as: "App.Text\\money" }), [3]);
+  assert.deepEqual(importers({ in: "App.Support" }, { declared: "App.Support", as: "App.Text\\money" }), []);
+  // symfony's console declares `shell_exec` in a fixture, in the namespace of the code it tests.
+  const stub = { at: "Tests/Fixtures/stub.php", declared: "App.Web", from: "App.Web" };
+  assert.deepEqual(importers({}, stub), []);
+  assert.deepEqual(importers({}, { ...stub, callersAt: callers.map((rel) => `Tests/${rel}`) }), [3], "the tests' own calls reach it");
+});
+
 test("a C# extension method reaches the file declaring it where the caller opens its namespace", () => {
   const rels = corpus("src/Text/StringExt.cs", "callers/c0.cs", "callers/c1.cs", "callers/c2.cs", "callers/d0.cs");
-  const records = reaching(() => [{ name: "Slug", extension: "Slug" }], "cs", { "src/Text/StringExt.cs": [["Slug", "StringExt"], { namespace: "Acme.Text", extensions: ["Slug"] }] });
+  const records = reaching(() => [{ name: "Slug", extension: "Slug", args: 0 }], "cs", { "src/Text/StringExt.cs": [["Slug", "StringExt"], { namespace: "Acme.Text", extensions: { Slug: [[0, 0]] } }] });
   for (let i = 0; i < 3; i++) records.get(`callers/c${i}.cs`).facets.usings = ["Acme.Text"];
   // A call from a file that cannot see the namespace is some other type's method of that name.
-  records.set("callers/d0.cs", treeRecord("callers/d0.cs", [{ name: "Slug", extension: "Slug" }], [], { namespace: "Other" }));
+  records.set("callers/d0.cs", treeRecord("callers/d0.cs", [{ name: "Slug", extension: "Slug", args: 0 }], [], { namespace: "Other" }));
   assert.deepEqual(mostImported(new Set(["src/Text/StringExt.cs"]), records, rels), [{ name: "Slug", file: "src/Text/StringExt.cs", importers: 3 }]);
+});
+
+test("a C# call on a value is no extension's where a type the caller sees has a method of that name, or the extension takes other arguments", () => {
+  // serilog: `log.ForContext(...)` is `ILogger`'s own method, and `text.Contains("x")` the framework's, though the
+  // repository declares an extension of each name.
+  const EXT = "src/LoggerExt.cs";
+  const rels = corpus(EXT, "src/ILogger.cs", "callers/c0.cs", "callers/c1.cs", "callers/c2.cs");
+  const rowsOf = (args, takes, own = null) => {
+    const records = reaching(() => [{ name: "ForContext", extension: "ForContext", args }], "cs", { [EXT]: [["ForContext", "LoggerExt"], { namespace: "Acme", extensions: { ForContext: takes } }] });
+    if (own) records.set("src/ILogger.cs", treeRecord("src/ILogger.cs", [], ["ForContext", "ILogger"], { namespace: own }));
+    for (let i = 0; i < 3; i++) records.get(`callers/c${i}.cs`).facets.usings = ["Acme"];
+    return mostImported(new Set([EXT]), records, rels).map((row) => row.importers);
+  };
+  assert.deepEqual(rowsOf(2, [[2, 2]]), [3]);
+  assert.deepEqual(rowsOf(2, [[2, 2]], "Acme"), []);
+  assert.deepEqual(rowsOf(2, [[2, 2]], "Other.Library"), [3], "a method of a type the caller cannot see is not the one it calls");
+  assert.deepEqual(rowsOf(1, [[2, 2]]), []);
+  assert.deepEqual(rowsOf(4, [[0, 0], [2, null]]), [3], "one overload taking them is enough");
 });
 
 test("a workspace package's own entry, from its manifest, answers an import of the package's name", () => {
@@ -1023,9 +1140,9 @@ test("two go.mod files that declare one module path, as examples and testdata of
 
 test("a method a file calls on a value is its own where the file defines one of that name, never an extension's", () => {
   const rels = corpus("Lib/Money.cs", "App/a0.cs", "App/a1.cs", "App/a2.cs");
-  const records = new Map([["Lib/Money.cs", treeRecord("Lib/Money.cs", [], ["Format", "Money"], { namespace: "Shop.Lib", extensions: ["Format"] })]]);
+  const records = new Map([["Lib/Money.cs", treeRecord("Lib/Money.cs", [], ["Format", "Money"], { namespace: "Shop.Lib", extensions: { Format: [[0, 0]] } })]]);
   for (let i = 0; i < 3; i++) {
-    records.set(`App/a${i}.cs`, treeRecord(`App/a${i}.cs`, [{ name: "Format", extension: "Format" }], ["Format"], { namespace: "App", usings: ["Shop.Lib"] }));
+    records.set(`App/a${i}.cs`, treeRecord(`App/a${i}.cs`, [{ name: "Format", extension: "Format", args: 0 }], ["Format"], { namespace: "App", usings: ["Shop.Lib"] }));
   }
   assert.deepEqual(mostImported(new Set(["Lib/Money.cs"]), records, rels), []);
 });

@@ -22,13 +22,14 @@
 import { execFile, spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { existsSync } from "node:fs";
-import { devNull } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { promisify } from "node:util";
 
-import { signalChild } from "./child.mjs";
+import { absentInterpreter, signalChild } from "./child.mjs";
 import { MAX_FILE_BYTES } from "./limits.mjs";
+import { olderThan } from "./version.mjs";
 
 const run = promisify(execFile);
 
@@ -73,6 +74,11 @@ const FLAGS = new Set([
   "-uall",
   "--count",
   "--depth=1",
+  // What a fetch writes besides the commit it brings: `FETCH_HEAD`, a tag, and a ref of the repository's choosing
+  // where its `remote.<name>.fetch` names that commit. Git opens the first and a ref's log through a link.
+  "--no-write-fetch-head",
+  "--no-tags",
+  "--refmap=",
   "--exclude-standard",
   "--find-renames",
   // A submodule is a commit, not a file: the check listed one at a source-like
@@ -245,6 +251,16 @@ const NEUTRAL_CONFIG = [
   // from inside it and under its own config, which this process never read.
   // The check's fetch wants one commit of the superproject and nothing else.
   ["fetch.recurseSubmodules", "false"],
+  // A fetch ends by starting maintenance, which runs the `gc.recentObjectsHook` the same config names and rewrites
+  // the packs of a repository this tool only reads. The second is what a git from before the first reads.
+  ["maintenance.auto", "false"],
+  ["gc.auto", "0"],
+  // A submodule whose commit moved is told by its two ids. As a `diff` it is one git runs inside the submodule, under
+  // the submodule's own config, whose `diff.external` this process never read.
+  ["diff.submodule", "short"],
+  // A bundle a fetch reads first, from any address, and the refs it writes for it; and a commit-graph written after.
+  ["fetch.bundleURI", ""],
+  ["fetch.writeCommitGraph", "false"],
 ];
 
 /**
@@ -266,15 +282,39 @@ const NEUTRAL_CONFIG = [
  * `required`; an empty `core.askPass` is none; an empty `credential.helper`
  * empties the list before it, so the helpers that are not the repository's
  * are listed again after it. The config read itself runs none of them.
+ *
+ * A name may be empty, `[filter ""]`, or bytes that are no UTF-8, and git runs
+ * the command of either: `.*`, and `LC_ALL=C` on the read, where every byte is
+ * a character to match.
+ *
+ * Two are not a command git runs for a filter or a transport. A hook may be
+ * named in config since git 2.54 and `core.hooksPath` does not close it, so
+ * each is turned off by its name, whoever's it is, as that entry turns off
+ * theirs on disk. And a cookie file with `saveCookies` on is a file of the
+ * repository's choosing that a fetch overwrites with what its server sent.
+ *
+ * One is no command and no file: a `remote.<name>.fetch` that names an object
+ * by its id gives the fetch git makes for a missing blob a ref to write, and
+ * that ref's log may be a link out of the repository. The check's own fetch
+ * says `--refmap=`, and git's has no command line of ours.
  */
 const REPOSITORY_COMMANDS =
-  "^(filter\\..+\\.(clean|smudge|process)" +
+  "^(filter\\..*\\.(clean|smudge|process)" +
+  "|hook\\..*\\.(command|event)" +
   "|core\\.(sshcommand|askpass|gitproxy|alternaterefscommand)" +
-  "|remote\\..+\\.uploadpack" +
-  "|lfs\\.(extension\\..+\\.(clean|smudge)|customtransfer\\..+\\.path|standalonetransferagent)" +
-  "|credential\\.(.+\\.)?helper)$";
+  "|remote\\..*\\.(uploadpack|fetch)" +
+  "|http\\.(.*\\.)?(cookiefile|savecookies)" +
+  "|lfs\\.(extension\\..*\\.(clean|smudge)|customtransfer\\..*\\.path|(.*\\.)?standalonetransferagent)" +
+  "|credential\\.(.*\\.)?helper)$";
 
-const NO_REPOSITORY_COMMANDS = Object.freeze({ config: [], uploadPack: null, noGitProtocol: false });
+const HOOK = /^hook\.(.*)\.(?:command|event)$/s;
+const CREDENTIAL_HELPER = /^credential\.(.*\.)?helper$/s;
+const REFSPECS = /^remote\..*\.fetch$/s;
+
+// The source of a refspec that can name an object by its id: one written out, or a pattern of its characters.
+const FETCHES_AN_ID = /^\+?(?:[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]*\*[0-9a-f]*)(?::|$)/i;
+
+const NO_REPOSITORY_COMMANDS = Object.freeze({ config: [], uploadPack: null, noGitProtocol: false, noLazyFetch: false });
 
 const REPOSITORY_SCOPES = new Set(["local", "worktree"]);
 
@@ -285,9 +325,8 @@ function parseScopedConfig(out) {
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [scope, pair] = [fields[i], fields[i + 1]];
     const nl = pair.indexOf("\n");
-    // A key with no `=` has no value, which none of these keys can use.
-    if (nl === -1) continue;
-    entries.push({ scope, key: pair.slice(0, nl), value: pair.slice(nl + 1) });
+    // A key with no `=` has no value, which is `true` where git wants a yes or a no.
+    entries.push(nl === -1 ? { scope, key: pair, value: null } : { scope, key: pair.slice(0, nl), value: pair.slice(nl + 1) });
   }
   return entries;
 }
@@ -314,7 +353,8 @@ function replacementsFor(entries, env) {
   // whoever's filter would have started it.
   const lfsCommand = entries.some((e) => REPOSITORY_SCOPES.has(e.scope) && e.key.startsWith("lfs."));
   const ours = entries.filter((e) => REPOSITORY_SCOPES.has(e.scope) && (lfsCommand || !isStandardLfs(e)));
-  if (ours.length === 0) return NO_REPOSITORY_COMMANDS;
+  const hooks = entries.filter((e) => HOOK.test(e.key));
+  if (ours.length === 0 && hooks.length === 0) return NO_REPOSITORY_COMMANDS;
   const theirs = entries.filter((e) => !REPOSITORY_SCOPES.has(e.scope));
   // Last one wins for every single-valued key here, as git reads them.
   const userValue = (key) => theirs.findLast((e) => e.key === key)?.value;
@@ -328,13 +368,15 @@ function replacementsFor(entries, env) {
   let credentials = false;
   let uploadPack = null;
   let noGitProtocol = false;
+  let noLazyFetch = false;
   if (lfsCommand) {
     for (const kind of ["clean", "smudge", "process"]) replace(`filter.lfs.${kind}`, "");
     replace("filter.lfs.required", "false");
   }
 
-  for (const { key } of ours) {
-    const filter = /^filter\.(.+)\.(clean|smudge|process)$/.exec(key);
+  for (const { key } of hooks) replace(`hook.${HOOK.exec(key)[1]}.enabled`, "false");
+  for (const { key, value: said } of ours) {
+    const filter = /^filter\.(.*)\.(clean|smudge|process)$/s.exec(key);
     if (filter) {
       const value = userValue(key);
       replace(key, value ?? "");
@@ -352,20 +394,27 @@ function replacementsFor(entries, env) {
       replace(key, userValue(key) ?? "true");
     } else if (key === "core.gitproxy") {
       noGitProtocol = env.GIT_PROXY_COMMAND === undefined;
-    } else if (/^remote\..+\.uploadpack$/.test(key)) {
+    } else if (/^http\.(.*\.)?cookiefile$/s.test(key)) {
+      replace(key, userValue(key) ?? "");
+    } else if (/^http\.(.*\.)?savecookies$/s.test(key)) {
+      replace(key, userValue(key) ?? "false");
+    } else if (/^remote\..*\.uploadpack$/s.test(key)) {
       // The first one configured wins, so an entry after the repository's is
       // refused with "more than one uploadpack given" and the repository's
       // runs. Only the command line outranks it.
       uploadPack = "git-upload-pack";
-    } else if (/^credential\.(.+\.)?helper$/.test(key)) {
+      noLazyFetch = true;
+    } else if (REFSPECS.test(key)) {
+      noLazyFetch ||= FETCHES_AN_ID.test(said ?? "");
+    } else if (CREDENTIAL_HELPER.test(key)) {
       credentials = true;
     }
   }
   if (credentials) {
     config.push(["credential.helper", ""]);
-    for (const e of theirs) if (/^credential\.(.+\.)?helper$/.test(e.key)) config.push([e.key, e.value]);
+    for (const e of theirs) if (CREDENTIAL_HELPER.test(e.key) && e.value !== null) config.push([e.key, e.value]);
   }
-  return { config, uploadPack, noGitProtocol, theirs };
+  return { config, uploadPack, noGitProtocol, noLazyFetch, theirs };
 }
 
 function shellQuote(s) {
@@ -399,11 +448,16 @@ function repositoryCommands(root, env, timeout) {
   const known = repositoryCache.get(key);
   if (known) return known;
   // Built here, so a fault in the environment is this tool's own and not a config that went unread.
-  const options = { cwd: root, encoding: "utf8", maxBuffer: 1024 * 1024, env: gitEnv(env) };
+  const options = { cwd: root, encoding: "utf8", maxBuffer: 1024 * 1024, env: { ...gitEnv(env), LC_ALL: "C" } };
   const asked = runOnClock(["config", "--show-scope", "--null", "--get-regexp", REPOSITORY_COMMANDS], options, timeout).then(({ ok, stdout, err, expired }) => {
     // A part of this answer is no answer: read as the whole, it lets a command the cut-off part names run.
     if (expired) return { unread: `git config was ended by SIGTERM after ${timeout} ms` };
-    if (ok) return replacementsFor(parseScopedConfig(stdout), env);
+    if (ok) {
+      const entries = parseScopedConfig(stdout);
+      // The replacement is named in the environment, which holds no such bytes, so the command would run.
+      if (entries.some((e) => REPOSITORY_SCOPES.has(e.scope) && e.key.includes("\uFFFD") && !REFSPECS.test(e.key))) return { unread: "it names a command under a name that is not UTF-8" };
+      return replacementsFor(entries, env);
+    }
     // Exit 1 is no key matched. Anything else is kept as what went wrong, so
     // the call it stopped can say so.
     if (err?.code === 1) return NO_REPOSITORY_COMMANDS;
@@ -453,8 +507,8 @@ async function prepared(root, args, env, { lazyFetch, timeout }) {
     args: extra.length ? [...args.slice(0, at + 1), ...extra, ...args.slice(at + 1)] : args,
     // A lazy fetch is git's own child, reading the upload-pack from config with
     // no command line of ours, so where the repository names one the object
-    // stays missing instead.
-    env: gitEnv(env, { lazyFetch: lazyFetch && !repository.uploadPack, repository }),
+    // stays missing instead, as it does where a refspec names an object's id.
+    env: gitEnv(env, { lazyFetch: lazyFetch && !repository.noLazyFetch, repository }),
   };
 }
 
@@ -706,6 +760,23 @@ export async function caseMagic(root) {
   // Exit code 1 is git saying the key is not set.
   const r = answered(await gitBuffered(root, ["config", "--type=bool", "--get", "core.ignorecase"]), "whether this repository folds case");
   return r.ok && r.stdout.trim() === "true" ? "icase" : "";
+}
+
+/** The git `--diff-merges` came with, which the walk over what ships together is asked by. */
+export const GIT_FLOOR = "2.31";
+
+/**
+ * The git on PATH, asked of no repository: its version, whether it is below the
+ * floor, and where none answered, `absent` for no git at all or what it said.
+ */
+export async function gitVersion({ timeout = 5_000, env = process.env } = {}) {
+  const options = { cwd: tmpdir(), encoding: "utf8", maxBuffer: 64 * 1024, env: gitEnv(env) };
+  const { ok, stdout, err, expired } = await runOnClock(["--version"], options, timeout);
+  // Apple and Windows builds print their own words after the number.
+  const version = ok && !expired ? /\d+(?:\.\d+)+/.exec(stdout)?.[0] ?? null : null;
+  if (version !== null) return { version, old: olderThan(version, GIT_FLOOR), absent: false, said: null };
+  const said = expired ? `it did not answer within ${timeout}ms` : ok ? "it answered no version" : String(err.stderr || err.message).trim().split("\n")[0];
+  return { version: null, old: false, absent: absentInterpreter(err), said };
 }
 
 /**

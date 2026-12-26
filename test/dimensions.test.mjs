@@ -390,7 +390,7 @@ test("a Ruby area never selects a dimension that walks an oxc tree", () => {
     assert.ok(!d.langs.includes("ruby"), `${d.key} would run on an oxc tree`);
   }
   assert.equal(dimensionsFor([], { rows: ALL_DIMENSIONS }).length, 0);
-  assert.equal(dimensionsFor(["cobol"], { rows: ALL_DIMENSIONS }).length, 0);
+  assert.equal(dimensionsFor(["no-such-language"], { rows: ALL_DIMENSIONS }).length, 0);
 });
 
 test("an empty program yields no candidates rather than throwing", () => {
@@ -1110,6 +1110,8 @@ test("the newest declared fields are held to shape at load, each refused by name
   assert.throws(() => assertDeclaredFields([{ key: "k", learnedFromSource: true }]), /learnedFromSource without learning a class/);
   assert.throws(() => assertDeclaredFields([{ key: "k", splitBy: () => "a" }]), /splitBy without learning a class/);
   assert.throws(() => assertDeclaredFields([{ key: "k", judgesBody: "yes" }]), /judgesBody as "yes"/);
+  assert.throws(() => assertDeclaredFields([{ key: "k", counterClaim: null, counterUnjudged: true }]), /counterUnjudged without a counterClaim/);
+  assert.throws(() => assertDeclaredFields([{ key: "k", counterClaim: "x is not done", counterUnjudged: "yes" }]), /counterUnjudged without a counterClaim/);
   assert.throws(
     () => assertDeclaredFields([{ ...learned, splitBy: () => "a", splitClaim: { a: "x <style>" } }]),
     /without a sentence per kind/
@@ -1118,6 +1120,10 @@ test("the newest declared fields are held to shape at load, each refused by name
     () => assertDeclaredFields([{ ...learned, splitBy: () => "a", splitClaim: { a: "x <style>", b: "no class" } }]),
     /states a class the learning cannot fill/
   );
+  const cased = { ...learned, langs: ["python", "php"], classes: ["camelCase", "snake_case"] };
+  assert.throws(() => assertDeclaredFields([{ ...cased, usual: { python: "snake_case" } }]), /usual class it cannot learn, or not one for each language/);
+  assert.throws(() => assertDeclaredFields([{ ...cased, usual: { python: "snake_case", php: "kebab-case" } }]), /usual class it cannot learn/);
+  assert.doesNotThrow(() => assertDeclaredFields([{ ...cased, usual: { python: "snake_case", php: "camelCase" } }]));
   assert.doesNotThrow(() =>
     assertDeclaredFields([{ ...learned, groupedSites: true, noneClaim: "n", learnedFromSource: true, splitBy: () => "a", splitClaim: { a: "x <style>", b: "y <style>" } }])
   );

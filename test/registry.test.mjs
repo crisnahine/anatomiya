@@ -70,11 +70,15 @@ const SIBLINGS = {
     // Each language's own word for the handler.
     said: ["catch blocks use the error they caught", "rescue blocks use the error they caught", "exception handlers use the error they caught"],
   },
+  callable: {
+    keys: ["function_naming_case", "definition_naming_case", "callable_naming_case"],
+    said: ["functions are named <style>", "functions are named <style>", "functions are named <style>"],
+  },
   segment: { keys: ["url_segment_case", "route_segment_case", "endpoint_segment_case"] },
   base: {
-    keys: ["extends_base", "class_base", "class_inherits"],
+    keys: ["extends_base", "class_base", "class_inherits", "type_base"],
     // JavaScript writes `extends`; Ruby and the tree-sitter languages inherit.
-    said: ["classes here extend <style>", "classes here inherit <style>", "classes here inherit <style>"],
+    said: ["classes here extend <style>", "classes here inherit <style>", "classes here inherit <style>", "types here build on <style>"],
   },
   logger: {
     keys: ["route_logging", "logger_over_puts", "logger_over_print"],
@@ -94,10 +98,10 @@ const SIBLINGS = {
     against: [null, "functions declare no return type"],
   },
   doc: {
-    keys: ["doc_comment_style", "public_doc_comment"],
+    keys: ["doc_comment_style", "public_doc_comment", "function_doc_comment"],
     // Each language's own rule for what is public (C50); the JavaScript counter-claim also stops tutorial-style comments.
-    said: ["exported functions and classes carry a doc comment", "public functions carry a doc comment"],
-    against: ["code here explains itself; exported functions and classes carry no doc comment", "public functions carry no doc comment"],
+    said: ["exported functions and classes carry a doc comment", "public functions carry a doc comment", "functions carry a doc comment"],
+    against: ["code here explains itself; exported functions and classes carry no doc comment", "public functions carry no doc comment", "functions carry no doc comment"],
   },
 };
 

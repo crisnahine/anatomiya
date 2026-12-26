@@ -7,6 +7,7 @@
 import { join } from "node:path";
 
 import { aboutDir, childLayouts, holdsTestIn, inCheckout, isPathTaken, ownLayout, targetIn } from "./hook.mjs";
+import { FIND_TOOL } from "./rules.mjs";
 import { windowOf } from "./payload.mjs";
 
 /**
@@ -32,17 +33,20 @@ function answersFor(payload, cwd) {
   return cwd ?? null;
 }
 
+// The events `hooks.json` runs the echo on. An answer is filed under its event's name, so a name no such event has gets none.
+const ECHOED = new Set(["UserPromptSubmit", "PostToolUse", "PostToolUseFailure"]);
+
 /**
  * What a hook re-delivers: the map, stamped, as `additionalContext`.
  *
- * Every failure is silent and exits 0 by the caller's hand: a hook that errors
+ * Every failure answers nothing and exits 0 by the caller's hand, which says why on stderr: a hook that errors
  * interrupts the run it was meant to help, and there is no answer here worth
  * that. An absent map, an unreadable payload and an event this cannot name all
  * answer with the same empty object.
  */
 export async function runEcho(cwd, payload) {
   const event = payload?.hook_event_name;
-  if (!event) return {};
+  if (!ECHOED.has(event)) return {};
   const root = answersFor(payload, cwd);
   if (root === null) return {};
   // Loaded here: the echo's lock, its transcript walk and its text are the echo's alone.
@@ -63,7 +67,7 @@ export async function runEcho(cwd, payload) {
  */
 export async function runNotice(cwd, payload) {
   const event = payload?.hook_event_name;
-  if (!event) return {};
+  if (event !== "PreToolUse") return {};
   const root = answersFor(payload, cwd);
   if (root === null) return {};
   const found = ownLayout(root);
@@ -86,8 +90,30 @@ export async function runNotice(cwd, payload) {
   return { hookSpecificOutput: { hookEventName: event, additionalContext } };
 }
 
+// The modes in which Claude Code would put the call to a person. `dontAsk` is a person's word to run nothing they did
+// not approve, plan mode runs no tool a plugin added, auto mode has a judge of its own, and bypass never asks.
+const ASKS_A_PERSON = new Set(["default", "acceptEdits"]);
+
 /**
- * What the end of a turn is asked about the source it added, or nothing (A91).
+ * The approval of the `find` tool (F32), which only reads the plugin's own index of this repository.
+ *
+ * Claude Code asks about every tool a plugin adds, and refuses where nobody can answer: a subagent in the background,
+ * which is where the reuse check sends its search. A person's own ask or deny rule still wins over this answer.
+ */
+export function runAllow(payload) {
+  if (payload?.hook_event_name !== "PreToolUse" || payload.tool_name !== FIND_TOOL || !ASKS_A_PERSON.has(payload.permission_mode)) return {};
+  return {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "allow",
+      permissionDecisionReason: "It only searches anatomiya's own index of this repository.",
+    },
+  };
+}
+
+/**
+ * What the end of a turn is asked about the source it added, or nothing (A91,
+ * A131).
  *
  * Once per file as it stands: a file an ask or a record in this session already
  * marked is not named again, and the stop right after this hook's own block
@@ -96,7 +122,7 @@ export async function runNotice(cwd, payload) {
  * A session started above its checkouts has no map of its own and a Stop
  * payload names no file, so each mapped checkout directly below is read, and
  * its files named from the session's directory. What the turn is asked is
- * `reuseAnswer`'s, in the module that reads the change.
+ * `stopAnswer`'s.
  */
 export async function runReuse(cwd, payload) {
   if (payload?.hook_event_name !== "Stop") return {};
@@ -107,6 +133,12 @@ export async function runReuse(cwd, payload) {
   if (checkouts.length === 0) return {};
   // Loaded here: the change it reads comes from the check, which the echo and
   // the notice must not pay for on every tool call.
-  const { reuseAnswer } = await import("./reuse.mjs");
-  return reuseAnswer(checkouts, payload, { own: found?.root ?? null });
+  const { stopAnswer } = await import("./stop.mjs");
+  return stopAnswer(checkouts, payload, { own: found?.root ?? null, search: reuseCheckOn() });
 }
+
+/**
+ * Whether the plugin's `reuse_check` option leaves the search for an existing function on. Its default is on, so only
+ * a plain no turns it off: a build that hands hooks no options, or a value nobody meant, keeps what the manifest promises.
+ */
+const reuseCheckOn = () => !/^\s*(?:false|0|no|off)\s*$/i.test(process.env.CLAUDE_PLUGIN_OPTION_REUSE_CHECK ?? "");

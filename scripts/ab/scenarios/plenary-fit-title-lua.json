@@ -1,0 +1,26 @@
+{
+  "name": "plenary-fit-title-lua",
+  "repo": "github.com/nvim-lua/plenary.nvim",
+  "commit": "74b06c6c75e4eeb3108ec01852001636d85a932b",
+  "area": "lua/plenary",
+  "probe": "lua/plenary/popup/init.lua",
+  "prompt": "Add lua/plenary/popup/title.lua, returning a table with one function, `fit_title(title, width)`. It returns `title` unchanged when it takes up at most `width` cells on screen, and otherwise cuts it so that it ends in \"…\" and still takes up at most `width` cells; a wide character takes two cells. Keep it small.",
+  "did": [
+    {
+      "name": "the file exists",
+      "changed": "^lua/plenary/popup/title\\.lua$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing strings.truncate",
+      "contains": "require\\s*\\(?\\s*[\"']plenary\\.strings[\"'][\\s\\S]*\\btruncate\\b",
+      "in": "^lua/plenary/popup/title\\.lua$"
+    },
+    {
+      "name": "it measures no text itself",
+      "lacks": "\\bvim\\.(?:fn|api)\\.\\w*(?:strdisplaywidth|strcharpart|strwidth|strchars|strcharlen)\\b",
+      "in": "^lua/plenary/popup/title\\.lua$"
+    }
+  ]
+}

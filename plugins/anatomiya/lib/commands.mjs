@@ -1,22 +1,22 @@
 import { execFile } from "node:child_process";
 import { lstatSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import { absentInterpreter } from "./child.mjs";
 import { pinPartition, scan } from "./scan.mjs";
 import { writeMap } from "./write.mjs";
 import { check } from "./check.mjs";
 import { language } from "./langs.mjs";
-import { collect, corpusByName, countUntrackedSource, gitRoot, lsFiles } from "./corpus.mjs";
+import { collect, corpusByName, countUntrackedSource, gitRoot, lsFiles, mapTracked } from "./corpus.mjs";
 import { buildPin, readPin, writePin, pinDelta, pinTarget, PIN_PATH } from "./baseline.mjs";
-import { ask, askWhether, caseMagic, headSha } from "./git.mjs";
-import { encodePath } from "./encode.mjs";
-import { byCode } from "./paths.mjs";
+import { ask, askWhether, caseMagic, headSha, unaskedAs } from "./git.mjs";
+import { encode, encodePath, firstLine } from "./encode.mjs";
+import { byCode, escapes } from "./paths.mjs";
 import { plural } from "./render-layout.mjs";
-import { auditRules, EXCLUDE_LINES, isMapName, LISTED, listSome, PREFIX, recordFor, RULES_DIR, targetView, trackedRulesDir } from "./rules.mjs";
+import { auditRules, excludeLine, EXCLUDE_LINES, isMapName, LISTED, listSome, PREFIX, recordFor, RULES_DIR, STORE_DIR, targetView, trackedRulesDir } from "./rules.mjs";
 import { TARGETS, isClaude } from "./targets.mjs";
-import { readFacts } from "./facts.mjs";
-import { NODE_PROBE_IDS, PROBE_IDS, couldNotRead, installProblem, lostGrammar, pluginRoot, probeName, readiness, readinessAfresh, readinessLines, remedyForMissing } from "./readiness.mjs";
+import { readFacts, refreshRecord } from "./facts.mjs";
+import { buildVersion, NODE_PROBE_IDS, PROBE_IDS, couldNotRead, installProblem, lostGrammar, pluginRoot, probeName, readiness, readinessAfresh, readinessLines, remedyForMissing, versionLine } from "./readiness.mjs";
 import { otherEntries, pinSummary, scanSummary } from "./summary.mjs";
 import { untrackedSentence } from "./render.mjs";
 import { removeStaleHook } from "./settings.mjs";
@@ -24,6 +24,7 @@ import { saveHistory } from "./history.mjs";
 import { saveIndex } from "./code-index.mjs";
 import { noIndex } from "./find-command.mjs";
 import { usableIndex } from "./index-home.mjs";
+import { commonDirOf, gitDirOf } from "./worktree.mjs";
 
 /**
  * One entry per command: the whole recipe, composed once.
@@ -67,7 +68,51 @@ export async function runScan(cwd, { dryRun = false, targets = null, leaveAlone 
   // answers with a refusal rather than throwing one; the reasons are in
   // `removeStaleHook`.
   const hook = removeStaleHook(result.root, { dryRun });
-  return { result, plan, hook, history, indexed, summary: scanSummary(result, plan, { dryRun, hook }) };
+  // The map stands whatever git answers, so a git that could not be asked is a line left out.
+  const untracked = dryRun ? null : await untrackedMap(result.root, plan).catch(unaskedAs(null));
+  // Asked only where a line below says who takes the next pin.
+  const { status, unlisted } = result.baseline;
+  const byHand = status === "unpinned" || unlisted ? await pinnedByHand(result.root).catch(unaskedAs(null)) : null;
+  return { result, plan, hook, history, indexed, summary: scanSummary(result, plan, { dryRun, hook, untracked, byHand }) };
+}
+
+/** Why no background refresh ever takes a pin in this checkout, or null where one can. */
+async function pinnedByHand(root) {
+  if (await mapTracked(root)) return "committed";
+  const remotes = await ask(root, ["remote"], "which remotes this clone has");
+  return remotes.code === 0 && remotes.stdout.trim() === "" ? "no-remote" : null;
+}
+
+/**
+ * The patterns that keep out of a commit what the next `git add -A` would put in one of this map, and the file they go
+ * in, or null where it would put in none.
+ *
+ * Nothing else says so before the commit, and after it the refresh leaves the map as committed (A95). A directory
+ * where git tracks a file of the map is committed on purpose, so what a scan adds there is nobody's surprise. Asked of
+ * the files the plan names and never of a pattern alone, which a person's own file can match.
+ */
+async function untrackedMap(root, plan) {
+  const magic = (await caseMagic(root)) ? ":(icase)" : "";
+  const places = Object.entries(plan.targets).map(([id, { names }]) => {
+    const dir = isClaude(TARGETS[id]) ? trackedRulesDir(root) : TARGETS[id].dir;
+    return { line: excludeLine(TARGETS[id], dir), holds: names.map((name) => `${dir}/${name}`.toLowerCase()) };
+  });
+  places.splice(1, 0, { line: `${STORE_DIR}/`, holds: null });
+  const listed = await ask(root, ["ls-files", "-z", "-t", "-c", "--others", "--exclude-standard", "--", ...places.map(({ line }) => magic + line)], "which files of the map it would commit");
+  if (listed.code !== 0) return null;
+  const entries = listed.stdout.split("\0").filter(Boolean).map((entry) => ({ untracked: entry.startsWith("? "), path: entry.slice(2).toLowerCase() }));
+  const lines = places
+    .filter(({ line, holds }) => {
+      const ours = entries.filter(({ path }) => (holds === null ? path.startsWith(line) : holds.includes(path)));
+      return ours.length > 0 && ours.every(({ untracked }) => untracked);
+    })
+    .map(({ line }) => line);
+  if (lines.length === 0) return null;
+  // A linked worktree's `.git` is a file, and the exclude it reads is its repository's own.
+  const gitdir = gitDirOf(root);
+  const path = join(gitdir === null ? join(root, ".git") : commonDirOf(gitdir), "info", "exclude");
+  const inside = relative(root, path);
+  return { lines, exclude: escapes(inside) ? path : inside.split(sep).join("/") };
 }
 
 /**
@@ -140,7 +185,7 @@ export async function runPin(cwd, { dryRun = false, expect = null, collectFiles 
         "every area made after it: pin once a directory holds enough source to be one"
     );
   }
-  const next = buildPin(areas, { sha, corpus: files.length, ceiling: areas.ceiling });
+  const next = buildPin(areas, { sha, corpus: files.length, ceiling: areas.ceiling, build: buildVersion() });
   // A pin on disk this build cannot read is compared against as nothing, and
   // replaced. Said, rather than printed as a first pin: it may be a conflict
   // somebody meant to resolve, or a newer build's.
@@ -191,7 +236,7 @@ async function refuseUnlikeHead(root) {
   // `.claude/rules` link is stored under the link's target.
   const rules = trackedRulesDir(root);
   const exclude = `:(${["exclude", await caseMagic(root)].filter(Boolean).join(",")})`;
-  const own = [...(rules === RULES_DIR ? [] : [`${rules}/${PREFIX}*.md`]), ...EXCLUDE_LINES].map((line) => `${exclude}${line}`);
+  const own = [...(rules === RULES_DIR ? [] : [excludeLine(TARGETS.claude, rules)]), ...EXCLUDE_LINES].map((line) => `${exclude}${line}`);
   const dirty = await ask(root, ["status", "--porcelain", "--untracked-files=no", "-z", "--", ".", `${exclude}.claude`, ...own], "whether the working tree matches HEAD");
   if (dirty.code !== 0) throw new Error(`could not read whether the working tree matches HEAD: ${dirty.said}`);
   if (dirty.stdout.length > 0) {
@@ -229,8 +274,8 @@ export async function runCheck(cwd, { baseRef = null } = {}) {
 }
 
 /**
- * Whether every engine this parses with is installed, and what to do about each
- * that is not.
+ * Which version this is, whether git and every engine this parses with are
+ * installed, and what to do about each that is not.
  *
  * Led by the one thing wrong with the installation itself where there is one,
  * since every node-hosted row is then absent for that reason. Those rows are
@@ -245,12 +290,31 @@ export async function runCheck(cwd, { baseRef = null } = {}) {
 export async function runDoctor({ cwd = null } = {}) {
   const rows = await readiness({ engines: PROBE_IDS });
   const problem = installProblem(rows);
-  const lines = [...readinessLines(rows, { installSaid: problem !== null }), ...(await targetLines(cwd))];
+  const lines = [versionLine(), ...readinessLines(rows, { installSaid: problem !== null }), ...(await targetLines(cwd))];
   return { rows, lines: problem === null ? lines : [problem, ...lines] };
 }
 
 /**
- * The lines a doctor prints about this repository: how many definitions its code
+ * What keeps this checkout's own map from being rewritten in the background, or
+ * nothing: the refresh leaves a map git tracks and says so to nobody, and why
+ * one failed is on record where only the session is told that it did.
+ */
+async function refreshLines(root) {
+  if (await mapTracked(root).catch(unaskedAs(null))) {
+    return ["map: git tracks it, so no background refresh rewrites it; run `/anatomiya:scan` and commit what it writes"];
+  }
+  const state = refreshRecord(root);
+  if (state?.ok !== false) return [];
+  const at = Date.parse(state.at);
+  return [
+    `map: the last background refresh failed${Number.isFinite(at) ? ` at ${new Date(at).toISOString()}` : ""}: ` +
+      `${encode(firstLine(String(state.error)))}; \`/anatomiya:scan\` tries it now`,
+  ];
+}
+
+/**
+ * The lines a doctor prints about this repository: what keeps its map from being
+ * refreshed (`refreshLines`), and how many definitions its code
  * index holds, where a scan made a map here or in the main checkout. Then
  * one line per Cursor or Copilot target that is on, or that the record names
  * files in and nobody can read; none for any other. One a killed scan was
@@ -267,7 +331,7 @@ async function targetLines(cwd) {
     return [];
   }
   const facts = readFacts(root).facts;
-  const lines = [];
+  const lines = facts ? await refreshLines(root) : [];
   // Where a scan made a map here, or in the main checkout a linked worktree reads: elsewhere no index is missing.
   const index = usableIndex(root)?.index ?? null;
   if (facts || index !== null) lines.push(`code index: ${index === null ? noIndex(root) : `${plural(index.count, "definition")}, as of the last scan`}`);

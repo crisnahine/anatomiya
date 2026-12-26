@@ -430,6 +430,16 @@ test("the recount counts a root named tests, which prints with a slash so it is 
   assert.equal(run.section.split("\n").filter((line) => line.startsWith("- tests: ")).length, 1, "one bullet carries the label");
 });
 
+test("the recount holds the clause on a test directory this tool cannot read to its own count", (t) => {
+  const run = recountOf(t, {
+    ...Object.fromEntries([0, 1, 2, 3, 4, 5].map((i) => [`regress/case-${i}.sh`, `#!/bin/sh\necho ${i}\n`])),
+    "regress/image_test.py": "import pytest\n\n\ndef test_image():\n    assert True\n",
+  });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.section, /^- tests: 1 [\w ]+ under regress; only 1 of 7 source files under regress was recognised as a test$/m);
+});
+
 test("a root label the renderer printed reads back to the path it was printed from", () => {
   const paths = ["src", "tests", 'a "b" c: d', "lib/my pkg (files at this level)", 'x\\" y (files at this level)'];
   const layout = {

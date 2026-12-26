@@ -1,5 +1,6 @@
 ---
 description: Accept the current file population as the baseline the map is measured against
+disable-model-invocation: true
 ---
 
 Pin the baseline, but only when the user asked for it.
@@ -40,9 +41,9 @@ hand.
    node "${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs" scan .
    ```
 
-4. **Do not open the generated files with the Read tool.** Reading a context file permanently
-   suppresses its automatic injection for the rest of the session, which turns the map off for the
-   very session that just rebuilt it. Use `cat` or `head` through Bash if you need to show one.
+4. **Do not open the generated files with the Read tool, or with a bare `cat` or `head`.** Claude Code
+   counts each as a read of that file, and one it has read it no longer loads by itself, which turns the
+   map off for the very session that just rebuilt it. To show one, pipe it: `cat <file> | head -400`.
 
 5. Tell the user what reaches a session already running: it gets the new overview on its next
    prompt or tool call. An area file it has already read keeps its old counts until the window is

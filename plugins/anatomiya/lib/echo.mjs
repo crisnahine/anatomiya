@@ -12,13 +12,14 @@ import { lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 
 import { locator } from "./encode.mjs";
-import { refreshRecord } from "./facts.mjs";
+import { overviewMark, refreshRecord } from "./facts.mjs";
 import { ownMap } from "./hook.mjs";
 import { RULES_DIR } from "./rules.mjs";
 import { namesIn, readHead } from "./contained.mjs";
 import { createdAlone, mtimeAge, takeDeadLock } from "./lock.mjs";
 import { atomic, quietUnlink } from "./store.mjs";
-import { echoEventOf, parsed, transcriptTail, windowBytes } from "./transcript.mjs";
+import { echoEventOf, instructionsIn, parsed, transcriptTail, windowBytes } from "./transcript.mjs";
+import { checkedOutAt } from "./worktree.mjs";
 
 /** How far back a delivery still counts, in bytes the model reads: about 29.9k tokens at the 6.57 per token measured on 2.1.292 to 2.1.296, A92's distance. */
 export const ECHO_WINDOW_BYTES = 192 * 1024;
@@ -42,11 +43,15 @@ const BATCH_CLAIMS_LISTED_MOST = 4096;
  * Whether this call delivers the map whose digest is `digest`: true unless the
  * window at `transcript` holds a delivery of it, or a sibling in this call's
  * batch has claimed the delivery under `data`. Anything unreadable delivers.
+ *
+ * `body` is the map where the delivery would say nothing past it, and then the
+ * copy Claude Code loaded from the rules file is one too: a subagent's log
+ * opens on it, and its first call was handed the same map again.
  */
-export function echoDue({ digest, transcript, data }) {
+export function echoDue({ digest, transcript, data, body = null }) {
   const tail = transcriptTail(transcript, ECHO_READ_MOST);
   const mark = `digest="${digest}"`;
-  const isOurs = (text) => text.includes(mark);
+  const isOurs = (text) => text.includes(mark) || text.trim() === body;
   if (heldIn(tail, isOurs)) return false;
   return batchClaimed(batchClaimPath(data, transcript, digest), transcript, tail, isOurs);
 }
@@ -68,7 +73,7 @@ export function heldIn(tail, isOurs, { batchClaimAt = null, window = ECHO_WINDOW
     const entry = parsed(lines[i]);
     const event = echoEventOf(entry);
     if (event === "compact") return false;
-    if (event?.some(isOurs)) return true;
+    if ((event ?? instructionsIn(entry)).some(isOurs)) return true;
     counted += windowBytes(lines[i], entry);
     if (counted > window) return false;
   }
@@ -179,10 +184,13 @@ export function echoContext(root, { now = new Date(), transcript = null, data = 
   // A failed refresh changes what the delivery says, so a window holding the
   // healthy map hears it again. Only the flag is read: the error text is the
   // repository's own and never reaches the context.
-  const failed = refreshFailed(found.from ?? found.root);
+  const refreshed = refreshRecord(found.from ?? found.root);
+  // Anything but an explicit `ok: false` reads as no failure.
+  const failed = refreshed?.ok === false;
   if (failed) hash.update("\0refresh-failed");
   const digest = hash.digest("hex").slice(0, 12);
-  if (!echoDue({ digest, transcript, data })) return null;
+  const behind = found.from === null ? behindHead(found, refreshed) : null;
+  if (!echoDue({ digest, transcript, data, body: found.from === null && !failed && behind !== true ? body : null })) return null;
 
   // The remedy is the plugin's own command, which is the one spelling a model
   // can run: the binary is `anatomiya.mjs` under a directory only the plugin
@@ -194,12 +202,12 @@ export function echoContext(root, { now = new Date(), transcript = null, data = 
   const stamp =
     found.from === null
       ? [
-          `Counted from this repository's own code at ${locator(found.root)} and re-read just now.`,
+          `Counted from this repository's own code at ${locator(found.root)}${COUNTED_AT[behind]}.`,
           "Where this and the code disagree, the code is right and the map is stale:",
           "run `/anatomiya:scan` rather than believing this.",
         ]
       : [
-          `Counted from this repository's main checkout at ${locator(found.from)}, not this worktree, and re-read just now.`,
+          `Counted from this repository's main checkout at ${locator(found.from)}, not this worktree.`,
           `The area files it names are under ${locator(join(found.from, RULES_DIR))}, not in this worktree, so read them there.`,
           "Where this and the code here disagree, the code is right:",
           "run `/anatomiya:scan` in this worktree for its own counts.",
@@ -227,5 +235,19 @@ export function echoContext(root, { now = new Date(), transcript = null, data = 
   ].join("\n");
 }
 
-/** Whether the refresh worker's last run in this checkout failed: anything but an explicit `ok: false` reads as no failure. */
-const refreshFailed = (root) => refreshRecord(root)?.ok === false;
+/** What a delivery says of the commit its map was counted at, by `behindHead`'s answer. */
+const COUNTED_AT = { true: ", as of another commit than the one checked out now", false: ", as of the commit checked out now", null: "" };
+
+/**
+ * Whether a map was counted at another commit than the one checked out, or null where either is not known.
+ *
+ * A map the repository commits is left as committed by the refresh (A95), so HEAD moves on without it, and any other
+ * is behind while a refresh runs. Out of the digest: the sentence a window already holds was true when it was said,
+ * and hashing this would hand the whole map over again on every commit.
+ */
+function behindHead({ root, map }, refreshed) {
+  const counted = refreshed?.head;
+  // A map checked out or restored since that scan is not the one it counted.
+  const now = typeof counted === "string" && refreshed.map === overviewMark(map) ? checkedOutAt(root) : null;
+  return now === null ? null : counted !== now;
+}

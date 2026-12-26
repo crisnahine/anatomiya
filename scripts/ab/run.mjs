@@ -76,6 +76,7 @@ export async function runTrial(arm, prompt, options = {}) {
     "--setting-sources", o.settingSources,
     // Null is the arm that runs without the plugin at all, hooks included.
     ...(o.pluginDir === null ? [] : ["--plugin-dir", o.pluginDir]),
+    ...(o.settings ? ["--settings", JSON.stringify(o.settings)] : []),
     // Asked for so the answer says which engine actually served it. The flags
     // above are a request; `modelUsage` is what the run reports back.
     "--output-format", "json",

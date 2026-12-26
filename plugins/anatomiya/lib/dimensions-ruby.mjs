@@ -100,6 +100,15 @@ function nestingOf(ctx, body = null) {
 }
 
 /**
+ * The scopes one constant is looked up in: `scopes`, or none where it is
+ * written from the top level. `::Base` is how a class inside `Admin` says it
+ * does not mean `Admin::Base`.
+ */
+const lookedUpIn = (constant, scopes) => (fromTop(constant) ? [] : scopes);
+
+const fromTop = (node) => node.t === "constant_path" && (!node.parent || fromTop(node.parent));
+
+/**
  * Whether a call sits in a `class << self` of its enclosing class or module.
  *
  * `ctx.cls` skips over the singleton class, so an `include` inside one read as
@@ -492,7 +501,7 @@ export const RUBY_DIMENSIONS = [
             // NameError, and the class an area learned is counted as a site of
             // its own row. Deciding it needs the learned class, which only the
             // fold has.
-            add({ node: site(n), conforming: false, where: n.name, class: base, self, nesting: nestingOf(ctx) });
+            add({ node: site(n), conforming: false, where: n.name, class: base, self, nesting: lookedUpIn(n.superclass, nestingOf(ctx)) });
             return;
           }
           // A class inside another class is that class's helper rather than a
@@ -577,7 +586,7 @@ export const RUBY_DIMENSIONS = [
             if (mixin) {
               // Where a bare mixin is looked up: the body holding the call, then
               // each scope above it.
-              const nesting = nestingOf(ctx, ctx.cls);
+              const nesting = lookedUpIn(arg, nestingOf(ctx, ctx.cls));
               body.hits.push({
                 node: site(n),
                 conforming: false,

@@ -44,19 +44,26 @@ export function slotFor(area, key, ancestorsOf) {
 // a file of another kind, so it raises nothing there at any severity (C57).
 export const outsideScope = (dim, path) => scopeOf(dim)?.includes(extOrName(path)) === false;
 
+/**
+ * Whether a slot states nothing and most of its sites are on its other side. The code around a site that breaks it then
+ * does what that site does, so a finding would call the majority a departure. Read off the counts the area file prints.
+ */
+export function outvoted(dim) {
+  const side = statedSide(dim);
+  return side.states === null && side.conforming * 2 < dim.candidates;
+}
+
 /** The verdict on a site whose claim was counted in an enclosing area: capped at FIX, since that area's file is not delivered here (H24). */
 export const countedIn = (from) => ({ severity: "FIX", reason: `counted in ${areaName(from)}, which this directory sits inside` });
 
 /**
  * The verdict on a site of a row: counted in an enclosing area at FIX, else the
  * ladder below, withheld from MUST-FIX where the area's own globs never
- * delivered the claim to this path (H46). No slot at all is the NIT the
- * ladder's first rung names.
+ * delivered the claim to this path (H46).
  */
 export function verdictFor(file, slot, { area, capped = null, dropped = false }) {
-  if (slot?.from) return countedIn(slot.from);
-  const away = slot !== null && area && !globsReach(area.globs, file.path);
-  return cappedAway(severityFor(file, { dim: slot?.dim, capped, dropped }), away, area, file.path);
+  if (slot.from) return countedIn(slot.from);
+  return deliveredOr(severityFor(file, { dim: slot.dim, capped, dropped }), area, file.path);
 }
 
 /** A verdict withheld from MUST-FIX where the area's own globs never delivered the claim to this path (H46). */
@@ -80,12 +87,11 @@ function cappedAway(verdict, away, area, path) {
 }
 
 /**
- * A site's place on the ladder, from a site nothing was counted about up to a
- * site whose area's baseline was perfect. The rungs every producer shares,
+ * A site's place on the ladder, from a site no gate stated a claim about up to
+ * a site whose area's baseline was perfect. The rungs every producer shares,
  * the area file having no room and this run's own cap, sit above the counts.
  */
 export function severityFor(file, { dim, capped = null, dropped = false }) {
-  if (!dim) return { severity: "NIT", reason: "no convention counted here" };
   const side = statedSide(dim);
   if (side.states === null) {
     return { severity: "NIT", reason: `no convention stated here (${side.gate || dim.gate || "suppressed"})` };

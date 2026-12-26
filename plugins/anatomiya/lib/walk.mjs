@@ -39,14 +39,21 @@ const SKIP = new Set(["start", "end", "type", "loc", "range", "parent"]);
  * caller as the install error it is rather than as a worker that will not
  * start. Without the table every node falls back to `Object.keys`, which is
  * what the walk did before and is correct, only slower.
+ *
+ * Read on the first walk: a worker of another engine imports this module, walks
+ * no oxc program, and has no use for the native binding the table comes with.
  */
-const CHILD_KEYS = (() => {
-  try {
-    return createRequire(import.meta.url)("oxc-parser").visitorKeys ?? {};
-  } catch {
-    return {};
+let published = null;
+const childKeysOf = () => {
+  if (published === null) {
+    try {
+      published = createRequire(import.meta.url)("oxc-parser").visitorKeys ?? {};
+    } catch {
+      published = {};
+    }
   }
-})();
+  return published;
+};
 
 // A function carries no name of its own in `class C { m() {} }`, `{ m() {} }`
 // or `const m = () => {}`: the name sits on the member or the declarator above
@@ -175,6 +182,7 @@ export function walk(program, visit) {
   // reducer, where one file would abort the scan of every other. It is also
   // 1.6x faster than the recursive form on a real file.
   const work = [program];
+  const childKeys = childKeysOf();
 
   while (work.length) {
     const node = work.pop();
@@ -242,7 +250,7 @@ export function walk(program, visit) {
     // discarded one iteration later, and using the published keys visits the
     // same 630,000 nodes 2.5x faster. `Object.keys` stays as the fallback for a
     // node type the table does not know, which no measured file produced.
-    const keys = CHILD_KEYS[node.type];
+    const keys = childKeys[node.type];
     if (keys === undefined) {
       const all = Object.keys(node);
       for (let i = all.length - 1; i >= 0; i--) {
@@ -265,6 +273,7 @@ export function walk(program, visit) {
  */
 export function ownNodes(root, visit) {
   const work = [root];
+  const childKeys = childKeysOf();
   while (work.length) {
     const node = work.pop();
     if (!node || typeof node !== "object") continue;
@@ -275,7 +284,7 @@ export function ownNodes(root, visit) {
     if (typeof node.type !== "string") continue;
     visit(node);
     if (DECL.has(node.type)) continue;
-    const keys = CHILD_KEYS[node.type] ?? Object.keys(node).filter((k) => !SKIP.has(k));
+    const keys = childKeys[node.type] ?? Object.keys(node).filter((k) => !SKIP.has(k));
     for (let i = keys.length - 1; i >= 0; i--) work.push(node[keys[i]]);
   }
 }
@@ -289,7 +298,7 @@ const isFn = (n) =>
   n.type === "FunctionExpression" ||
   n.type === "ArrowFunctionExpression";
 
-const isClass = (n) => n.type === "ClassDeclaration" || n.type === "ClassExpression";
+export const isClass = (n) => n.type === "ClassDeclaration" || n.type === "ClassExpression";
 
 const MEMBERS = new Set(["MethodDefinition", "PropertyDefinition", "AccessorProperty"]);
 
@@ -389,8 +398,12 @@ function crossing(hit) {
  * needs whether or not any row was asked for. Each is fed until it throws, or
  * the walk does, and is then left holding that error in `error`, which its own
  * `done` answers with, so it never costs a row its sites.
+ *
+ * `threw` is handed `[key, message]` for each row a throw cost its sites here:
+ * a row that threw and a row with nothing to count answer alike otherwise.
  */
-export function collectHits(program, dimensions, extra = {}, { walker = walk, also = [], keepNode = false } = {}) {
+export function collectHits(program, dimensions, extra = {}, { walker = walk, also = [], keepNode = false, threw = null } = {}) {
+  const lost = (i, err) => threw?.push([dimensions[i].key, String(err?.message ?? err)]);
   const found = new Array(dimensions.length);
   const visiting = [];
   const site = keepNode ? (hit) => (hit.node === undefined ? crossing(hit) : { ...crossing(hit), node: hit.node }) : crossing;
@@ -414,7 +427,8 @@ export function collectHits(program, dimensions, extra = {}, { walker = walk, al
         dim.run(program, add, extra);
         found[i] = sites;
       }
-    } catch {
+    } catch (err) {
+      lost(i, err);
       continue;
     }
   }
@@ -429,13 +443,17 @@ export function collectHits(program, dimensions, extra = {}, { walker = walk, al
           } catch (err) {
             const row = live[k];
             if (row.riding) row.v.error = err;
+            else lost(row.i, err);
             live = live.filter((other) => other !== row);
             k--;
           }
         }
       });
     } catch (err) {
-      for (const row of live) if (row.riding) row.v.error = err;
+      for (const row of live) {
+        if (row.riding) row.v.error = err;
+        else lost(row.i, err);
+      }
       live = [];
     }
     for (const row of live) {
@@ -443,7 +461,8 @@ export function collectHits(program, dimensions, extra = {}, { walker = walk, al
       try {
         row.v.done?.();
         found[row.i] = row.sites;
-      } catch {
+      } catch (err) {
+        lost(row.i, err);
         continue;
       }
     }
@@ -503,8 +522,9 @@ export function boundNames(pattern, out = []) {
 }
 
 /**
- * The outermost node of the member or call chain this one heads, and whether
- * the grammar lets that chain carry `?.` where it stands.
+ * The outermost node of the member or call chain this one heads, whether the
+ * grammar lets that chain carry `?.` where it stands, and whether it stands as
+ * a key (`isKey`).
  *
  * Four positions refuse an optional chain by grammar rather than by type: an
  * assignment or destructuring target, a `new` callee, and a tagged template's
@@ -537,7 +557,7 @@ export function optionalChain(node, ancestors) {
       answer = CHAINS.get(outer);
       continue;
     }
-    answer = { outer, allowed: p === null || !refusesOptional(p, outer, ancestors[i - 1]) };
+    answer = { outer, allowed: p === null || !refusesOptional(p, outer, ancestors[i - 1]), key: p !== null && isKey(p, outer, ancestors[i - 1]) };
   }
   for (const link of climbed) CHAINS.set(link, answer);
   return answer;
@@ -574,6 +594,16 @@ function refusesOptional(parent, node, grand) {
     case "ObjectProperty": return parent.value === node && grand?.type === "ObjectPattern";
     default: return false;
   }
+}
+
+/**
+ * Whether a node is an index or a computed key. Neither takes `undefined`, which
+ * is what `?.` hands it: TypeScript answers TS2538 for `ids[a?.b]` and TS2464
+ * for `{ [a?.b]: 1 }`, so nobody chose between `?.` and `!` there.
+ */
+function isKey(parent, node, grand) {
+  if (parent.type === "ChainExpression") return Boolean(grand) && isKey(grand, parent, null);
+  return parent.computed === true && (parent.property === node || parent.key === node);
 }
 
 /**

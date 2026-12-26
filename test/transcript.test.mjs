@@ -10,6 +10,7 @@ import {
   mayBeCompaction,
   parsed,
   readByModel,
+  lastStopIn,
   sessionStartIn,
   toolCallsIn,
   transcriptTail,
@@ -17,7 +18,7 @@ import {
   turnStartIn,
   windowBytes,
 } from "../plugins/anatomiya/lib/transcript.mjs";
-import { sessionStart } from "../plugins/anatomiya/lib/reuse.mjs";
+import { sessionStart } from "../plugins/anatomiya/lib/session-change.mjs";
 
 const MINUTE = 60 * 1000;
 
@@ -56,6 +57,20 @@ test("the record readers over a transcript's text name its start, its last promp
     { from: at + 3000, to: at + 9000 },
     { from: at + MINUTE + 1000, to: at + MINUTE + 1500 },
   ]);
+});
+
+test("the last stop is the end of the last turn that reached one, before the turn now under way", () => {
+  const at = Date.parse("2026-01-01T00:00:00.000Z");
+  const said = (minute, stop_reason, extra = {}) => ({ type: "assistant", timestamp: new Date(at + minute * 60_000).toISOString(), message: { role: "assistant", stop_reason, content: [] }, ...extra });
+  const asked = (minute) => prompted(new Date(at + minute * 60_000));
+  const text = (...entries) => entries.map((entry) => `${JSON.stringify(entry)}\n`).join("");
+
+  assert.equal(lastStopIn(text(asked(0), said(1, "tool_use"), said(2, "end_turn"), asked(3), said(4, "end_turn"))), at + 2 * 60_000, "this turn's own end is not one");
+  assert.equal(lastStopIn(text(asked(0), said(2, "end_turn"), asked(3), said(4, "tool_use"), asked(5))), at + 2 * 60_000, "a turn somebody interrupted reached none");
+  assert.equal(lastStopIn(text(asked(0), said(1, "end_turn"), said(2, "end_turn", { isSidechain: true }), asked(3))), at + 60_000, "and a subagent's is not the session's");
+  assert.equal(lastStopIn(text(asked(0), said(1, "tool_use"))), null, "the first turn has none before it");
+  assert.equal(lastStopIn(text(said(1, "end_turn"))), null, "and a tail that shows no prompt says nothing of where this turn began");
+  assert.equal(lastStopIn(null), null);
 });
 
 test("the turns a run of records opens name the call that opened each, and the subagents it launched", () => {

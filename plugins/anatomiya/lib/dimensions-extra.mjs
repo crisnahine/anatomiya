@@ -633,9 +633,9 @@ export const EXTRA_DIMENSIONS = [
     counterClaim: null, // the sentence would tell an agent to defeat the type checker
     precision: "partial",
     applicabilityPredicate: {
-      sites: "a file holding a non-null assertion that heads a member read or a call the grammar would let carry ?., or an optional member read or call",
+      sites: "a file holding a non-null assertion that heads a member read or a call the grammar would let carry ?., or an optional member read or call; neither is one where it stands as an index or a computed key, which takes no undefined",
       notCounted:
-        "a ! standing alone, or heading a read the grammar refuses ?. on: a write target, a new callee, a tagged tag",
+        "a ! standing alone or heading a write target, a new callee or a tagged tag, and an index or a computed key",
       blind: "a value narrowed by an if is a third form neither count sees",
     },
     // `o!.a` is a SyntaxError in a plain .js or .mjs file, so there every `?.`
@@ -651,11 +651,11 @@ export const EXTRA_DIMENSIONS = [
             // `x!` standing alone has no `?.` form at all: `x?` is TS1109. One
             // sitting in a write position, a `new` callee or a tagged template's
             // tag heads a chain the grammar refuses to make optional.
-            const { outer, allowed } = optionalChain(n, ctx.ancestors);
-            if (outer === n || !allowed) return;
+            const { outer, allowed, key } = optionalChain(n, ctx.ancestors);
+            if (outer === n || !allowed || key) return;
             return add({ node: n, conforming: false, where: whereOf(ctx.fn, ctx) });
           }
-          if ((n.type === "MemberExpression" || n.type === "CallExpression") && n.optional === true) {
+          if ((n.type === "MemberExpression" || n.type === "CallExpression") && n.optional === true && !optionalChain(n, ctx.ancestors).key) {
             add({ node: n, conforming: true, where: whereOf(ctx.fn, ctx) });
           }
         },

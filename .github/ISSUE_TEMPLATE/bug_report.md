@@ -20,4 +20,4 @@ missing, say what you expected to see instead.
 
 **Versions**
 
-anatomiya, `node --version`, OS. Add `ruby --version` if the repository has Ruby.
+`/anatomiya:doctor`'s lines, which name the plugin's version, Node, git and each engine, and your OS. Add `ruby --version` if the repository has Ruby.

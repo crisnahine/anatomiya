@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { scriptGit, unaskedWhere } from "./git-script.mjs";
+import { gitAhead, needsGitStub } from "./git-stub.mjs";
 import { needsPathControl, needsShebang, removeTree } from "./platform.mjs";
 import { repository } from "./repository.mjs";
 import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
@@ -216,6 +217,9 @@ test("each gate past the ratio is the one a table built to fail it alone records
   // 97 of 100 clears the bound, and all three misses in the newest fifth do not.
   assert.equal(gateOf(history({ adds: 100, misses: [0, 1, 2], quiet: 100 })), "recency");
   assert.equal(gateOf(history({ adds: 100, misses: [50, 60, 70], quiet: 100 })), null);
+  // A habit the project ended: the newest addition left the companion out, and 19 of the newest 20 still hold it.
+  assert.equal(gateOf(history({ adds: 100, misses: [0], quiet: 100 })), "recency");
+  assert.equal(gateOf(history({ adds: 100, misses: [1, 2], quiet: 100 })), null, "a miss the next addition did not repeat");
 });
 
 test("a pair under the ratio, against a test class, or of a class and its own parent is not kept at all", () => {
@@ -469,6 +473,19 @@ test("a git that refuses --diff-merges is an error that states nothing", { ...ne
   } finally {
     process.env.PATH = path;
   }
+});
+
+test("a walk that failed on a git below the floor names the version it needs, and one on a newer git does not", needsGitStub, async (t) => {
+  const dir = repo(t, ({ write, commit }) => {
+    write("a.rb");
+    commit("one");
+  });
+  const refusing = (version) => `case "$*" in *--diff-merges*) echo "fatal: unrecognized argument" >&2; exit 128;; *--version*) echo "git version ${version}"; exit 0;; esac`;
+  const old = gitAhead(t, refusing("2.30.2"));
+  assert.match((await walkCochange(dir, sha(dir))).error, /^it needs git 2\.31 or newer and this is git 2\.30\.2: .*exited 128/);
+  old.restore();
+  gitAhead(t, refusing("2.47.0"));
+  assert.match((await walkCochange(dir, sha(dir))).error, /^git log exited 128/);
 });
 
 test("the tip is the pin, else the fork point with the base branch, else HEAD", async (t) => {

@@ -9,12 +9,13 @@ import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { needsFileSizeLimit, needsPosixPermissions, needsPosixSpecialFiles, needsUnreadableDirs, removeTree } from "./platform.mjs";
 import { aboutDir, ownLayout, targetIn } from "../plugins/anatomiya/lib/hook.mjs";
 import { fieldsIn, PAYLOAD_WAIT_MS } from "../plugins/anatomiya/lib/payload.mjs";
-import { planRemoval, commitRemoval, removeStaleHook, HOOK_COMMAND, NOTICE_COMMAND, REFRESH_COMMAND, REUSE_COMMAND, SETTINGS_PATH } from "../plugins/anatomiya/lib/settings.mjs";
+import { FIND_TOOL } from "../plugins/anatomiya/lib/rules.mjs";
+import { planRemoval, commitRemoval, removeStaleHook, ALLOW_COMMAND, HOOK_COMMAND, NOTICE_COMMAND, REFRESH_COMMAND, REUSE_COMMAND, SETTINGS_PATH } from "../plugins/anatomiya/lib/settings.mjs";
 import { FACTS_PATH, FACTS_SCHEMA, LAYOUT_PATH } from "../plugins/anatomiya/lib/facts.mjs";
 import { pluginPaths } from "../scripts/validate.mjs";
 import { HEAD_BYTES } from "../plugins/anatomiya/lib/contained.mjs";
 import { ANATOMIYA } from "../scripts/plugins.mjs";
-import { delivered, transcript } from "./transcript.mjs";
+import { compact, delivered, instructions, transcript } from "./transcript.mjs";
 import { echoEvent } from "../plugins/anatomiya/lib/transcript.mjs";
 import { echoContext, LOCK_HELD_MOST_MS } from "../plugins/anatomiya/lib/echo.mjs";
 import { addWorktree, initWithCommit, scratch } from "./git-worktrees.mjs";
@@ -394,6 +395,20 @@ test("the checkout path in the stamp cannot break a line or reorder what the sta
   assert.ok(out.includes(`evil ${said} txt`), "the rest of the path is kept, so it can still be opened by eye");
 });
 
+test("the copy Claude Code loaded from the rules file is a delivery, until the map changes or its refresh fails", (t) => {
+  // A subagent's log opens on the rules files, and its first tool call was handed the same map again.
+  const dir = mapped(t);
+  const loaded = "# Repository map\n\n- lib: 3 .mjs\n";
+  const log = transcript(t, [instructions(loaded)]);
+  assert.equal(echoContext(dir, { transcript: log }), null);
+  assert.notEqual(echoContext(dir, { transcript: transcript(t, [instructions(`${loaded}- src: 9 .mjs\n`)]) }), null, "another map is not this one");
+  assert.notEqual(echoContext(dir, { transcript: transcript(t, [instructions(loaded), compact()]) }), null, "a compaction took it away");
+
+  mkdirSync(join(dir, ".claude", "anatomiya"), { recursive: true });
+  writeFileSync(join(dir, ".claude", "anatomiya", "refresh.json"), JSON.stringify({ stamp: "x", ok: false, at: "2026-08-19T04:20:00Z" }));
+  assert.match(echoContext(dir, { transcript: log }) ?? "", /automatic refresh of this map failed/, "which the file does not say");
+});
+
 test("a refresh that failed is said once, in the plugin's own words, and the map redelivered", (t) => {
   // The worker runs detached with its output discarded, so refresh.json is
   // the only place a failure lands; unsaid, the session kept believing a map
@@ -425,7 +440,7 @@ test("the echoed map names the checkout it was counted from", (t) => {
 
   for (const at of [dir, join(dir, "src")]) {
     const out = echoContext(at, {});
-    assert.ok(out.includes(`Counted from this repository's own code at ${realpathSync.native(dir)} and re-read just now.`), out);
+    assert.ok(out.includes(`Counted from this repository's own code at ${realpathSync.native(dir)}.\n`), out);
   }
 });
 
@@ -447,7 +462,7 @@ test("the walk stops at a repository boundary: a .git file below the scanned che
   // A worktree and a submodule both mark their root with a `.git` file, and the
   // hook fires with the session's cwd, which may be inside either. The walk
   // crossed that marker and served the enclosing checkout's map, stamped as
-  // re-read just now, into a session whose branch the counts never described.
+  // this repository's own, into a session whose branch the counts never described.
   // A marker git never registered is still that boundary; a registered
   // worktree is handed its main checkout's map by name, further down.
   const dir = mapped(t);
@@ -830,19 +845,19 @@ test("the plugin declares the hook itself, in the one file the variable works in
 
   // The top-level key is not decoration: without it the file loads nothing and
   // says nothing about it.
-  assert.deepEqual(Object.keys(declared), ["hooks"]);
+  assert.deepEqual(Object.keys(declared), ["modules", "hooks"]);
   assert.deepEqual(Object.keys(declared.hooks).sort(), ["FileChanged", "PostToolUse", "PostToolUseFailure", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"]);
 
-  // The write-time hook and the end-of-turn hook run their own verbs; every
+  // The write-time hooks and the end-of-turn hook run their own verbs; every
   // other event re-delivers the map. All are held to the same
   // `${CLAUDE_PLUGIN_ROOT}` spelling, which is the half that shipped broken in
   // 0.2.4 through 0.2.6.
-  const verbFor = { PreToolUse: NOTICE_COMMAND, Stop: REUSE_COMMAND, SessionStart: REFRESH_COMMAND, FileChanged: REFRESH_COMMAND };
+  const verbsFor = { PreToolUse: [NOTICE_COMMAND, ALLOW_COMMAND], Stop: [REUSE_COMMAND], SessionStart: [REFRESH_COMMAND], FileChanged: [REFRESH_COMMAND] };
   for (const [event, groups] of Object.entries(declared.hooks)) {
-    assert.ok(Array.isArray(groups) && groups.length === 1, event);
-    assert.deepEqual(groups[0].hooks.map((h) => h.type), ["command"], event);
-    assert.equal(groups[0].hooks[0].command, verbFor[event] ?? HOOK_COMMAND, event);
+    assert.deepEqual(groups.map((g) => g.hooks.map((h) => [h.type, h.command])), (verbsFor[event] ?? [HOOK_COMMAND]).map((command) => [["command", command]]), event);
   }
+  // An approval answers for the one tool it names, so its matcher is that name and no pattern.
+  assert.deepEqual(declared.hooks.PreToolUse.map((g) => g.matcher), ["Write|Edit|NotebookEdit", FIND_TOOL]);
 });
 
 test("the declared command runs a file this plugin actually ships", () => {

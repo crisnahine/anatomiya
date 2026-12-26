@@ -1,10 +1,10 @@
 import { ALL_DIMENSIONS } from "./dimensions.mjs";
 import { asks, dimensionsFor } from "./walk.mjs";
 import { pairingsFor } from "./pairing.mjs";
-import { claimFor } from "./dimensions-naming.mjs";
-import { REGISTRY, rowsOfKind } from "./registry.mjs";
+import { claimFor, isTextKind, textKind } from "./dimensions-naming.mjs";
+import { REGISTRY, rowByKey, rowsOfKind } from "./registry.mjs";
 import { dirCount } from "./areas.mjs";
-import { language, spokenIn } from "./langs.mjs";
+import { language, readAsText, spokenIn } from "./langs.mjs";
 import { defaultSideFor, defaultClassFor } from "./model-defaults.mjs";
 import { GATES, wilsonLower, wilsonUpper } from "./gates.mjs";
 import { PRECEDENT_FLOOR } from "./principles.mjs";
@@ -150,7 +150,8 @@ export function reduceArea(area, parsed, { frameworks, tier = "syntactic", capab
     // as a narrow predicate, and a blanked Flow file read as one that declined,
     // "10 of 10 sites across 10 of 20 files" where the other ten were never asked.
     const eligible = (e) => asks(dim, e);
-    let langFileCount = examined.filter(eligible).length;
+    let askedOf = examined.filter(eligible);
+    let langFileCount = askedOf.length;
 
     for (const file of parsed) {
       if (!wasRead(file)) continue;
@@ -195,7 +196,12 @@ export function reduceArea(area, parsed, { frameworks, tier = "syntactic", capab
       // and not the denominator reads the predicate as narrow on every mixed
       // directory: exactly the failure C3 and C4 exist to stop.
       langFileCount = examined.filter((e) => eligible(e) && dim.splitBy(byRel.get(e.rel)) === learnedKind).length;
-      narrowed = examined.some((e) => eligible(e) && dim.splitBy(byRel.get(e.rel)) !== learnedKind);
+      // A file read as text, or beside one, is told apart by its extension, in the scope clause, and not by the sentence.
+      askedOf = examined.filter((e) => {
+        const kind = eligible(e) ? dim.splitBy(byRel.get(e.rel)) : null;
+        return kind !== null && (kind === learnedKind || !(isTextKind(kind) || isTextKind(learnedKind)));
+      });
+      narrowed = askedOf.some((e) => dim.splitBy(byRel.get(e.rel)) !== learnedKind);
       // The same narrowing, or the count would name files the sentence above it
       // no longer speaks about.
       for (const rel of [...declined]) {
@@ -209,8 +215,10 @@ export function reduceArea(area, parsed, { frameworks, tier = "syntactic", capab
     let reaches = [];
     if (dim.learnedClasses) {
       const grouped = dim.groupedSites === true;
+      if (!grouped) spellAsDeclared(perFile);
       learned = learnClass(perFile, { grouped });
       if (learned === null) continue;
+      if (dim.usual && [...perFile.keys()].every((rel) => dim.usual[langByRel.get(rel) ?? language(rel)] === learned)) continue;
       const parents = grouped ? null : parentsIn(perFile);
       // Kept for the check, which re-runs the predicate on the files a branch
       // changed and never holds the rest of the area's classes.
@@ -291,7 +299,7 @@ export function reduceArea(area, parsed, { frameworks, tier = "syntactic", capab
       ...(declined.size ? { declined: declined.size } : {}),
       files: [...perFile.keys()],
       // For the renderer's scope clause; the record keeps only the answer, as `scope`.
-      askedExts: [...new Set(examined.filter(eligible).map((e) => extOrName(e.rel)))].sort(),
+      askedExts: [...new Set(askedOf.map((e) => extOrName(e.rel)))].sort(),
       claimFiles,
       counterFiles,
       ...spread(sections ?? perFile, candidates),
@@ -405,11 +413,12 @@ const aliasOf = (name) => ALIASES.get(name) ?? name;
  * Compared as written, the four controllers spelling it relatively counted as a
  * second base and took a 59-of-64 convention to 55 of 64, under the gate.
  *
- * Only a bare name is resolved. A scoped name has already said which class it
- * means, so `Api::V1::Mobile::BaseController` stays a different base.
- * This is narrower than the suffix match `isLearnedItself` refused: that one
- * accepted any name merely ending in the learned one, with no nesting to
- * justify it.
+ * A name scoped in part is looked up the same way: `Field::Base` inside
+ * `module Administrate` is `Administrate::Field::Base`. Nothing but a scope the
+ * site sits in is put ahead of either name, so `Api::V1::Mobile::BaseController`
+ * stays a different base. This is narrower than the suffix match
+ * `isLearnedItself` refused: that one accepted any name merely ending in the
+ * learned one, with no nesting to justify it.
  *
  * Both directions, because either side may be the bare one: a repository whose
  * plurality spelling is relative learns the bare name, and the scoped sites that
@@ -419,11 +428,32 @@ export function sameConstant(written, learned, nesting) {
   if (typeof written !== "string" || typeof learned !== "string") return false;
   if (aliasOf(written) === aliasOf(learned)) return true;
   if (!Array.isArray(nesting) || nesting.length === 0) return false;
-  const [bare, scoped] = written.includes("::") ? [learned, written] : [written, learned];
-  // Both scoped, or both bare and unequal: nothing is left for a nesting to
-  // resolve, and guessing would be the suffix match this refuses.
-  if (bare.includes("::") || !scoped.includes("::")) return false;
-  return nesting.some((scope) => `${scope}::${bare}` === scoped);
+  return nesting.some((scope) => `${scope}::${written}` === learned || `${scope}::${learned}` === written);
+}
+
+/**
+ * The class of `known` a name means where it is written, as Ruby looks it up:
+ * in each scope around the site, innermost first. The name as written where
+ * none of them holds it, or where that would be the class being declared.
+ */
+export function declaredAs(written, nesting, known, self = null) {
+  const scope = (Array.isArray(nesting) ? nesting : []).find((s) => known.has(`${s}::${written}`) && `${s}::${written}` !== self);
+  return scope === undefined ? written : `${scope}::${written}`;
+}
+
+/**
+ * Each base an area's own classes declare, spelled as the class that declares
+ * it. One area writes `Base`, `Field::Base` and `Administrate::Field::Base` for
+ * one class, and learned as written its 18 fields inherit three. rubocop's
+ * areas write `Base` for four, and counted as one the areas that mix their
+ * bases spoke for the ones that never do.
+ */
+function spellAsDeclared(perFile) {
+  const known = new Set([...perFile.values()].flat().map((h) => h.self).filter((self) => typeof self === "string"));
+  if (known.size === 0) return;
+  for (const [rel, hits] of perFile) {
+    perFile.set(rel, hits.map((h) => (typeof h.class === "string" ? { ...h, class: declaredAs(h.class, h.nesting, known, h.self) } : h)));
+  }
 }
 
 /**
@@ -477,9 +507,8 @@ export function reachesThrough(base, learned, parents) {
  * `BaseController`, and it fires even where that class names an explicit and
  * different superclass, which the "a base cannot inherit itself" argument
  * cannot justify. Deciding between the two needs Ruby's own constant lookup,
- * which nothing here does. The cost of exactness is that a base written inside
- * a namespace and inherited by its bare name keeps its exception line in the
- * map, which is a cosmetic wart rather than a hole in what is enforced.
+ * which is asked of the classes an area declares before it learns one
+ * (`spellAsDeclared`), and of no other.
  */
 export const isLearnedItself = (hit, learned) =>
   typeof learned === "string" && typeof hit.self === "string" && hit.self === learned;
@@ -769,6 +798,9 @@ export function blockedFor(measured, baselineDim, dim = null) {
     throw new TypeError("blockedFor needs the record baseline.measure returns: { gate, pinned, dims }");
   }
   if (measured.gate) return measured.gate;
+  // A row learned over one kind of file counted no other: a script removed beside modules is no site of their names.
+  const counted = (lang) => dim.learnedKind === undefined || textKind(lang) === dim.learnedKind;
+  if (dim && measured.lost?.size && rowByKey(dim.key).langs.some((lang) => measured.lost.has(lang) && counted(lang))) return "population-change";
   // No pinned shape means no baseline population to postdate, which is the
   // counts-only repository rather than a greenfield directory.
   if (!measured.pinned) return null;
@@ -1011,6 +1043,9 @@ const ROW_LANGS = new Map(REGISTRY.map((d) => [d.key, d.langs]));
  * as a `.js` file holding JSX is, so it alone earns no clause; and it is not
  * named in one, because no `.ts` file here was.
  *
+ * A row learned over one kind of file read as text, or over none, was asked of
+ * no other language read as text, whatever its languages say.
+ *
  * From three files of other languages up, the floor a directory's tests are
  * read from: one stray script in an area of two hundred files of another
  * language otherwise puts the clause on every line there.
@@ -1019,7 +1054,11 @@ export function askedScope(languages, d) {
   const langs = ROW_LANGS.get(d.key);
   const counted = d.askedExts ?? [];
   if (!langs || counted.length === 0) return null;
-  const never = Object.keys(languages.extsByLang ?? {}).filter((lang) => !spokenIn(lang, { jsx: true }).some((l) => langs.includes(l)));
+  // A `.h` is C's by its extension and Objective-C's by its text, and the clause names extensions: it says something
+  // only where a file of the language has one that was not asked.
+  const asked = (lang) => languages.extsByLang[lang].every((ext) => counted.includes(ext));
+  const left = (lang) => d.learnedKind !== undefined && (readAsText(lang) ? textKind(lang) !== d.learnedKind && !asked(lang) : isTextKind(d.learnedKind));
+  const never = Object.keys(languages.extsByLang ?? {}).filter((lang) => !spokenIn(lang, { jsx: true }).some((l) => langs.includes(l)) || left(lang));
   const unasked = never.reduce((n, lang) => n + (languages.filesByLang?.[lang] ?? 0), 0);
   return unasked < PRECEDENT_FLOOR ? null : counted;
 }

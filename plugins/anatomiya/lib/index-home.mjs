@@ -10,6 +10,7 @@ import { constants as zlib, gunzipSync } from "node:zlib";
 import { refreshRecord } from "./facts.mjs";
 import { INDEX_FILE, STORE_DIR } from "./rules.mjs";
 import { resolveInside } from "./contained.mjs";
+import { NAME_MOST } from "./limits.mjs";
 import { READ_MOST } from "./store.mjs";
 import { DOC_MOST, PARAMS_MOST, SYMBOL_KINDS } from "./symbols.mjs";
 import { mainCheckoutOf } from "./worktree.mjs";
@@ -110,8 +111,7 @@ export function indexRefused(root) {
 }
 
 const KINDS = new Set(SYMBOL_KINDS);
-// No name or path a scan reads runs this long; a committed index's text reaches a subagent's prompt, so it is held to what a scan writes.
-const NAME_MOST = 200;
+// No path a scan reads runs this long. A committed index's text reaches a subagent's prompt, so what runs past this, or past `NAME_MOST`, is dropped, a scan's own quoted SQL name among it.
 const PATH_MOST = 1024;
 const textOf = (value, most) => typeof value === "string" && value.length <= most;
 const textOrNull = (value, most) => value === null || textOf(value, most);

@@ -14,6 +14,8 @@
  * data here and a table in `parse.mjs`, the one module that may import both.
  */
 
+import { readFileSync } from "node:fs";
+
 /**
  * The engines the declarations route to: what hosts each one, what it is
  * called, and what a person does when it is not there.
@@ -29,14 +31,20 @@
  * A tree-sitter grammar covers less than its language: measured, it rejects a
  * correct Kotlin file with a `when` guard in it, so it is the grammar's reach.
  *
+ * The lexical engine parses nothing: it is this plugin's own code, so there is
+ * no install to be missing and its version is a number of its own. It rejects
+ * only what is no text.
+ *
  * `grammars` is every grammar name the engine reads, which is what a
- * declaration's `grammars` may name. Null for tree-sitter: its grammars are
- * files, one named after each language it hosts.
+ * declaration's `grammars` may name. Null for tree-sitter, whose grammars are
+ * files, one named after each language it hosts, and for lexical, whose
+ * languages each have an entry of facts under their own id.
  */
 export const ENGINES = Object.freeze({
   oxc:   { id: "oxc",   host: "node",        module: "oxc-parser",     extras: [{ module: "flow-remove-types", role: "stripper" }], remedy: "node bin/anatomiya.mjs setup in the plugin directory", rejects: "syntax", grammars: ["js", "jsx", "ts", "tsx"] },
-  prism: { id: "prism", host: "interpreter", command: "ruby",          floor: "1.0.0", remedy: "install Ruby 3.4 or newer, which ships prism 1.x, or run gem install prism on the Ruby you have, and put ruby on PATH", rejects: "syntax", grammars: ["rb"] },
+  prism: { id: "prism", host: "interpreter", command: "ruby",          floor: "1.0.0", remedy: "install Ruby 3.4 or newer, which ships prism 1.x, or, on Ruby 2.7 to 3.3, run gem install prism, and put ruby on PATH", rejects: "syntax", grammars: ["rb"] },
   "tree-sitter": { id: "tree-sitter", host: "node", module: "web-tree-sitter", remedy: "node bin/anatomiya.mjs setup in the plugin directory", rejects: "grammar", grammars: null },
+  lexical: { id: "lexical", host: "plugin", version: "1", remedy: "reinstall this plugin, which holds the reader in its own directory", rejects: "text", grammars: null },
 });
 
 const STRIPPER = ENGINES.oxc.extras.find((e) => e.role === "stripper");
@@ -220,6 +228,45 @@ const csharp = { ...grammar("csharp", ["cs"]), directives: { exts: ["cs"] } };
 const rust = { ...grammar("rust", ["rs"]), placeTests: { dir: "tests", runner: "cargo test", manifest: "Cargo.toml", sources: "src" } };
 const kotlin = { ...grammar("kotlin", ["kt", "kts"]), reaches: ["kotlin", "java"], declaresPackage: true };
 
+/**
+ * What each language read lexically writes a comment and a string with, and the
+ * extensions it owns: `lexical-languages.json`, whose sources it names.
+ */
+const LEXICAL = JSON.parse(readFileSync(new URL("./lexical-languages.json", import.meta.url), "utf8"));
+
+// Languages that call each other's definitions by name in one build, beside the family of their own.
+/** Lua and the languages that compile to it, whose files are required from one another. */
+export const LUA_FAMILY = Object.freeze(["lua", "teal", "moonscript", "yuescript", "fennel"]);
+const LEXICAL_REACHES = {
+  c: ["c", "cpp", "objectivec", "objectivecpp", "cuda"],
+  cpp: ["cpp", "c", "cuda"],
+  cuda: ["cuda", "cpp", "c"],
+  arduino: ["arduino", "cpp", "c"],
+  objectivec: ["objectivec", "c", "objectivecpp", "swift"],
+  objectivecpp: ["objectivecpp", "objectivec", "cpp", "c", "swift"],
+  swift: ["swift", "objectivec", "c"],
+  scala: ["scala", "java", "kotlin"],
+  groovy: ["groovy", "java", "kotlin"],
+  verilog: ["verilog", "systemverilog"],
+  systemverilog: ["systemverilog", "verilog"],
+  fortranfree: ["fortranfree", "fortranfixed"],
+  fortranfixed: ["fortranfixed", "fortranfree"],
+  // What compiles to Lua is called from Lua, and calls it.
+  ...Object.fromEntries(LUA_FAMILY.map((id) => [id, [id, ...LUA_FAMILY.filter((other) => other !== id)]])),
+};
+
+// The ones whose files each declare a package, as those of the Java and Kotlin they call do.
+const LEXICAL_PACKAGES = ["groovy", "scala"];
+
+// A language with no parser here: read as text by its own comment and string marks (B84).
+const lexical = ({ id, exts, filenames = [] }) => ({
+  ...grammar(id, exts),
+  engine: "lexical",
+  filenames,
+  reaches: LEXICAL_REACHES[id] ?? null,
+  declaresPackage: LEXICAL_PACKAGES.includes(id),
+});
+
 const freeze = (decl) => {
   Object.freeze(decl.exts);
   Object.freeze(decl.filenames);
@@ -251,7 +298,7 @@ const freeze = (decl) => {
 /** The script extractors there are, which is what `embedded` may name. `script-blocks.mjs` holds its scanners to this list at import. */
 export const EXTRACTORS = Object.freeze(["vue", "svelte"]);
 
-export const LANGUAGES = Object.freeze([js, jsx, vue, svelte, ruby, python, php, go, java, csharp, rust, kotlin].map(freeze));
+export const LANGUAGES = Object.freeze([js, jsx, vue, svelte, ruby, python, php, go, java, csharp, rust, kotlin, ...LEXICAL.languages.map(lexical)].map(freeze));
 
 const BY_ID = new Map(LANGUAGES.map((l) => [l.id, l]));
 const EXT_TO_ID = new Map(LANGUAGES.flatMap((l) => l.exts.map((e) => [e, l.id])));
@@ -269,6 +316,15 @@ export function declOf(id) {
 /** The engine a language routes to. A name, never an import: the child reads this too. */
 export function engineOf(id) {
   return declOf(id).engine;
+}
+
+const LEXICAL_FACTS = new Map(LEXICAL.languages.map((facts) => [facts.id, facts]));
+
+/** The comment and string marks of a language read lexically. An id the engine does not host is a bug, so it throws by name. */
+export function lexicalFactsOf(id) {
+  const facts = LEXICAL_FACTS.get(id);
+  if (!facts) throw new Error(`no lexical facts for ${id}`);
+  return facts;
 }
 
 /** The family a language belongs to: what a test of it may be written in. */
@@ -313,6 +369,16 @@ export function assertKeyed(name, table, required, allowed = required) {
   for (const id of Object.keys(table)) if (!allowed.includes(id)) throw new Error(`${name} holds ${id}, which nothing asks it about`);
 }
 
+/** A set of language ids, held to `allowed` where it loads as `assertKeyed` holds a table: a misspelled one turned its rule off and said nothing. */
+export function idSet(name, ids, allowed = hostedBy("lexical")) {
+  const set = new Set(ids);
+  assertKeyed(name, Object.fromEntries(ids.map((id) => [id, true])), [], allowed);
+  return set;
+}
+
+/** Whether no parser here reads this language, so its files are read as text (B84). */
+export const readAsText = (lang) => engineOf(lang) === ENGINES.lexical.id;
+
 export const EXT_BY_LANG = Object.freeze(Object.fromEntries(LANGUAGES.map((l) => [l.id, l.exts])));
 
 // Two readers of "the extension", deliberately: this one takes the whole
@@ -325,19 +391,18 @@ const extIn = (path) => {
   return dot >= 0 ? path.slice(dot + 1) : "";
 };
 
-/** The language a path is counted under: extension first, then whole filename, then the fallback. */
+/** The language a path is counted under: whole filename first, then extension, then the fallback. */
 export function language(path) {
   const base = path.slice(path.lastIndexOf("/") + 1);
-  const dot = base.lastIndexOf(".");
+  // The whole name first: `Makefile.frag` is a makefile, whatever else writes `.frag`.
+  const byName = FILENAME_TO_ID.get(base);
+  if (byName) return byName;
   // At zero the whole basename is the extension, and it still owns the file:
   // a tracked `.rb` was Ruby under the old anchored regex, and `isSource`
   // admits it through the same table, so refusing it here split one registry
   // into two answers and moved the file to the fallback engine.
-  if (dot >= 0) {
-    const byExt = EXT_TO_ID.get(base.slice(dot + 1));
-    if (byExt) return byExt;
-  }
-  return FILENAME_TO_ID.get(base) ?? FALLBACK;
+  const dot = base.lastIndexOf(".");
+  return (dot >= 0 ? EXT_TO_ID.get(base.slice(dot + 1)) : undefined) ?? FALLBACK;
 }
 
 /** The grammar the engine is asked for, decided by the file's real extension (B14). */
@@ -443,6 +508,10 @@ export function assertRegistry(langs) {
   const extOwner = new Map();
   const nameOwner = new Map();
   let fallbacks = 0;
+  // Once and not per declaration: there are hundreds of them, and the notice loads this module for each new file and
+  // the reuse check at every stop.
+  const families = new Set(langs.map((l) => l.family));
+  const hosted = new Map(Object.keys(ENGINES).map((id) => [id, langs.filter((l) => l.engine === id).map((l) => l.id)]));
 
   for (const decl of langs) {
     if (ids.has(decl.id)) throw new Error(`two declarations name ${decl.id}`);
@@ -475,7 +544,7 @@ export function assertRegistry(langs) {
       throw new Error(`${decl.id} embeds its script, which the checker cannot open, and declares itself semantic`);
     }
     // A name the engine does not read rejects every file routed to it, as a syntax error in each.
-    const reads = ENGINES[decl.engine].grammars ?? langs.filter((l) => l.engine === decl.engine).map((l) => l.id);
+    const reads = ENGINES[decl.engine].grammars ?? hosted.get(decl.engine);
     for (const named of [decl.grammars.default, ...Object.values(decl.grammars.byExtension)]) {
       if (!reads.includes(named)) throw new Error(`${decl.id} names a grammar ${decl.engine} does not read: ${named}`);
     }
@@ -525,7 +594,6 @@ export function assertRegistry(langs) {
     if (typeof decl.rootPackage !== "boolean") throw new Error(`${decl.id} does not say whether the repository root is a package of its own`);
     if (typeof decl.declaresPackage !== "boolean") throw new Error(`${decl.id} does not say whether its files declare the package an import names`);
     if (decl.reaches !== null) {
-      const families = new Set(langs.map((l) => l.family));
       if (!Array.isArray(decl.reaches) || decl.reaches.length === 0 || decl.reaches.some((f) => !families.has(f))) {
         throw new Error(`${decl.id} reaches ${JSON.stringify(decl.reaches)}, which names a family no declaration has`);
       }
@@ -545,6 +613,12 @@ export function assertRegistry(langs) {
   }
 }
 
+assertKeyed("LEXICAL_REACHES", LEXICAL_REACHES, [], hostedBy("lexical"));
+idSet("LEXICAL_PACKAGES", LEXICAL_PACKAGES);
+/** Where a name is the same name in any case, so `net_pay` calls the function declared `NET_PAY`. */
+export const CASELESS = idSet("CASELESS", ["ada", "apex", "cmake", "fortranfixed", "fortranfree", "pascal", "plpgsql", "plsql", "powershell", "sql", "visualbasicnet"]);
+/** A name as its language compares it. */
+export const keyOf = (name, lang) => (CASELESS.has(lang) ? name.toLowerCase() : name);
 assertRegistry(LANGUAGES);
 
 // The formats a bundler or a runtime is handed by their full name. A closed

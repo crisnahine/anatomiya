@@ -589,46 +589,48 @@ else process.send({ ready: true, engine: "stub", version: "1" });
   return worker;
 }
 
+/** Hold the loop as above, and say whether the answer was sent: a worker the clock killed before it could answer sends none. */
 async function holdPastClock(dir, clockMs) {
-  while (!existsSync(join(dir, "held"))) await new Promise((r) => setTimeout(r, 5));
+  const [from, most] = [Date.now(), clockMs * 2 + 5_000];
+  while (!existsSync(join(dir, "held"))) {
+    if (Date.now() - from > most) return false;
+    await new Promise((r) => setTimeout(r, 5));
+  }
   // Held from the check phase, so the next turn runs the expired clock before it polls for the answer.
-  await new Promise((resolve) =>
+  return new Promise((resolve) =>
     setImmediate(() => {
       const from = Date.now();
       writeFileSync(join(dir, "go"), "");
-      while (!existsSync(join(dir, "sent")) || Date.now() - from < clockMs * 2);
-      resolve();
+      while (!existsSync(join(dir, "sent")) || Date.now() - from < clockMs * 2) if (Date.now() - from > most) return resolve(false);
+      resolve(true);
     }),
   );
 }
 
-test("a worker the clock killed with its answer already sent is handed no other file", { timeout: 60_000 }, async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "anatomiya-late-worker-"));
-  t.after(() => removeTree(dir));
-  const worker = lateWorker(dir, "parse");
-  const timeoutMs = 200;
-  const pool = createPool({ size: 1, worker, engine: "stub", guards: { timeoutMs }, retryTimeouts: false });
-  t.after(() => pool.close());
+/** The answers a pool gives for `names` where its clock and a late worker's answer meet, on the first clock this machine is fast enough for. */
+async function lateAnswers(t, when, clock, names, clocks = [200, 1_000, 5_000]) {
+  for (const clockMs of clocks) {
+    const dir = mkdtempSync(join(tmpdir(), "anatomiya-late-worker-"));
+    t.after(() => removeTree(dir));
+    const pool = createPool({ size: 1, worker: lateWorker(dir, when), engine: "stub", guards: { [clock]: clockMs }, retryTimeouts: false });
+    t.after(() => pool.close());
+    const answers = Promise.all(names.map((name) => pool.parse(file(dir, name, "x = 1\n"))));
+    answers.catch(() => {});
+    if (await holdPastClock(dir, clockMs)) return answers;
+    await pool.close();
+  }
+  return assert.fail("the clock killed every worker before it had answered");
+}
 
-  const pending = Promise.all(["slow.py", "fast.py"].map((name) => pool.parse(file(dir, name, "x = 1\n"))));
-  await holdPastClock(dir, timeoutMs);
-  const [slow, fast] = await pending;
+test("a worker the clock killed with its answer already sent is handed no other file", { timeout: 120_000 }, async (t) => {
+  const [slow, fast] = await lateAnswers(t, "parse", "timeoutMs", ["slow.py", "fast.py"]);
 
   assert.equal(slow.ok, true, "the answer sent before the kill is kept");
   assert.equal(fast.ok, true, `the next file went to a live worker: ${fast.error}`);
 });
 
-test("a worker the ready clock killed with its ready already sent is handed no file", { timeout: 60_000 }, async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "anatomiya-late-ready-"));
-  t.after(() => removeTree(dir));
-  const worker = lateWorker(dir, "ready");
-  const readyTimeoutMs = 200;
-  const pool = createPool({ size: 1, worker, engine: "stub", guards: { readyTimeoutMs } });
-  t.after(() => pool.close());
-
-  const pending = pool.parse(file(dir, "a.py", "x = 1\n"));
-  await holdPastClock(dir, readyTimeoutMs);
-  const r = await pending;
+test("a worker the ready clock killed with its ready already sent is handed no file", { timeout: 120_000 }, async (t) => {
+  const [r] = await lateAnswers(t, "ready", "readyTimeoutMs", ["a.py"]);
 
   assert.equal(r.ok, true, `the file went to a live worker: ${r.error}`);
 });

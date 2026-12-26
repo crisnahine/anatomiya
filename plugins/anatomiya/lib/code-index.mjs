@@ -9,6 +9,7 @@
  */
 import { gzipSync } from "node:zlib";
 
+import { declaredDocs } from "./declared.mjs";
 import { isTestFile } from "./test-shape.mjs";
 import { byCode } from "./paths.mjs";
 import { creditOf, reuseIndex } from "./siblings.mjs";
@@ -23,25 +24,31 @@ import { atomic, quietUnlink } from "./store.mjs";
  */
 export function buildIndex(files, records, corpusRels, own = null, { previous = null, unread = [] } = {}) {
   const byFile = reuseIndex(records, corpusRels, own);
+  const declared = declaredDocs(records);
   const kept = new Map(unread.length > 0 ? (previous?.files ?? []).map((row) => [row[0], row]) : []);
   const out = [];
   let count = 0;
   for (const { rel, lang } of files) {
     const record = records.get(rel);
-    const symbols = record?.facets?.symbols;
+    // A file the grammar rejects has no facets, and the definitions its recovered tree holds: junit5's `ReflectionUtils`
+    // is one, and a search that leaves its hundred methods out invites a second of each.
+    const facets = record?.ok ? record.facets : null;
+    const symbols = facets ? facets.symbols : record?.recovered;
     // Its importer counts are the last scan's until a scan with the engine reads the file again.
     if (!record?.ok && unread.includes(lang) && kept.has(rel)) {
       out.push(kept.get(rel));
       count += kept.get(rel)[2].length;
       continue;
     }
-    if (!record?.ok || !symbols?.length) continue;
+    if (!symbols?.length) continue;
     const importers = creditOf(symbols, byFile.get(rel), rel).files.map((files) => files.size);
-    const test = isTestFile({ rel, lang, facets: record.facets }) ? 1 : 0;
+    const test = isTestFile({ rel, lang, facets }) ? 1 : 0;
+    const apart = new Map((facets?.apart ?? []).map((at) => (Array.isArray(at) ? at : [at, null])));
     // Two definitions on one line both see the comment above it, and it documents the first.
     out.push([rel, test, symbols.map(([name, kind, line, container, params, doc], i) => {
       const [, , above, , , aboveDoc] = symbols[i - 1] ?? [];
-      return [name, kind, line, container, params, i > 0 && line === above && doc === aboveDoc ? null : doc, importers[i]];
+      const own = i > 0 && line === above && doc === aboveDoc ? null : doc;
+      return [name, kind, line, container, params, own ?? (apart.has(i) ? declared(rel, name, container, apart.get(i) ?? params ?? "") : null), importers[i]];
     })]);
     count += symbols.length;
   }

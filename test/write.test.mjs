@@ -1834,10 +1834,10 @@ generator: anatomiya
 Facts counted from this repository's own code, per directory.
 A claim states how many sites conform out of how many were eligible; "no convention" means the gate in parentheses stopped it, and its sites may still all agree.
 
-Read a file before editing it: these notes load when you read, not when you grep.
+Read a file before editing it: a directory's notes load when you open one of its files, not when you search across many.
 When unsure what this code does, read it, grep it, or run it instead of guessing, and say what you could not verify.
-When a change is asked for, follow what this repository already does and carry it through instead of stopping at a suggestion.
-Report your work as it happened: never a test, a read or a check you did not run, and never a site changed to get past a rule, which you fix or say why you left; where this map or the plugin that wrote it is wrong about the code, tell the user and ask whether to file it at github.com/crisnahine/anatomiya/issues.
+Before writing new code, search the repository for existing functions that already do what you need, and call them instead of writing your own. When a change is asked for, follow what this repository already does and carry it through instead of stopping at a suggestion.
+Report your work as it happened: never a test, a read or a check you did not run, and never a site changed to get past a rule, which you fix or say why you left; only where you find a line of this map to be wrong, tell the user which and ask whether to file it at github.com/crisnahine/anatomiya/issues, and say nothing of it otherwise.
 
 ## Areas (2)
 
@@ -1873,6 +1873,7 @@ const BEFORE_FACTS = {
       kinds: null,
       imports: null,
       reused: null,
+      called: null,
       dimensions: [
         {
           key: "swallowed_error",
@@ -1893,7 +1894,7 @@ const BEFORE_FACTS = {
         },
       ],
     },
-    { id: "15bf0633", path: "src/types", globs: [{ negated: false, dir: "src/types", tail: "**/*.ts" }], fileCount: 40, kinds: null, imports: null, reused: null, dimensions: [] },
+    { id: "15bf0633", path: "src/types", globs: [{ negated: false, dir: "src/types", tail: "**/*.ts" }], fileCount: 40, kinds: null, imports: null, reused: null, called: null, dimensions: [] },
   ],
 };
 

@@ -18,14 +18,15 @@ export const money = (x) => reported(x, (v) => `$${v.toFixed(v < 0.1 ? 3 : 2)}`)
 const spentOf = (arm, field) => arm.perTrial.map((t) => t.spent?.[field] ?? null);
 const sum = (xs) => (xs.some((x) => x !== null) ? xs.reduce((s, x) => s + (x ?? 0), 0) : null);
 
-/** The result document for one scenario: the plugin on in arm A, off in arm B. */
+/** The result document for one scenario: the plugin on in arm A and off in arm B, or one line of instructions and nothing. */
 export function renderScenario(r, o) {
   const { scenario: s, a, b } = r;
   const row = (label, x, y) => `| ${label} | ${rate(x.passed, x.of)} | ${rate(y.passed, y.of)} | ${pValue(fisherExact(x.passed, x.of, y.passed, y.of))} |`;
   const cost = (label, field, shown) =>
     `| ${label} | ${reported(median(spentOf(a, field)), shown)} | ${reported(median(spentOf(b, field)), shown)} | |`;
   const claims = s.checks.filter((c) => c.claim).map((c) => `- ${c.name}: the map states "${c.claim}"`);
-  return `# Plugin on against plugin off: ${s.name}
+  const [on, off] = r.line ? ["one line", "nothing"] : ["plugin on", "plugin off"];
+  return `# ${on[0].toUpperCase()}${on.slice(1)} against ${off}: ${s.name}
 
 | setting | value |
 |---|---|
@@ -42,8 +43,8 @@ export function renderScenario(r, o) {
 | scenario | \`${o.scenarioPath}\`, sha256 ${o.scenarioSha256.slice(0, 12)} |
 | built with | ${r.versions ? `claude ${r.versions.claude ?? "not reported"}, anatomiya ${r.versions.anatomiya}` : "not recorded"} |
 
-Arm A runs with the plugin and its map. Arm B runs with neither. Nothing else differs.
-Injection: arm A answered "${r.said.a}", arm B answered "${r.said.b}".
+${r.line ? "Neither arm runs with the plugin. Arm A holds one line in its instructions file and arm B does not. Nothing else differs." : "Arm A runs with the plugin and its map. Arm B runs with neither. Nothing else differs."}
+Injection: arm A was given "${r.said.a}", arm B "${r.said.b}".
 
 The task, given to both arms word for word:
 
@@ -51,7 +52,7 @@ The task, given to both arms word for word:
 ${s.prompt}
 \`\`\`
 ${claims.length ? `\nWhat the checks hold the answer to:\n\n${claims.join("\n")}\n` : ""}
-| measure | plugin on | plugin off | p (Fisher, two-sided) |
+| measure | ${on} | ${off} | p (Fisher, two-sided) |
 |---|---|---|---|
 | trials cut short by the turn cap or an error | ${a.endedEarly} of ${a.trials} | ${b.endedEarly} of ${b.trials} | |
 ${row("trials that did the task", { passed: a.did, of: a.trials }, { passed: b.did, of: b.trials })}
@@ -103,7 +104,7 @@ export function render(r, o) {
 | tools | ${CLAUDE_DEFAULTS.tools.join(", ")} |
 | max turns | ${CLAUDE_DEFAULTS.maxTurns} |
 
-Injection: arm A answered "${r.said.a}", arm B answered "${r.said.b}".
+Injection: arm A was given "${r.said.a}", arm B "${r.said.b}".
 
 | measure | with map | no map |
 |---|---|---|

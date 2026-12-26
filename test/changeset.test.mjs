@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { repository } from "./repository.mjs";
 import {
-  addedRanges, branchChange, pendingPaths, renamesSkipped, unquotePath,
+  addedRanges, branchChange, gainedByFile, pendingPaths, renamesSkipped, unquotePath,
 } from "../plugins/anatomiya/lib/changeset.mjs";
 
 const repo = (t) => repository(t, { prefix: "anatomiya-changeset-" });
@@ -54,6 +54,30 @@ test("the added ranges are read per hunk, one range per run of added lines", asy
   const ranges = await addedRanges(dir, "HEAD~1");
 
   assert.deepEqual([...ranges], [["a.ts", [[2, 2], [9, 10]]]]);
+});
+
+test("a file's gained lines come with the path the base holds it at: its own, the one it was moved from, or none", async (t) => {
+  const { dir, write, git } = repo(t);
+  const body = Array.from({ length: 10 }, (_, i) => `line ${i + 1}\n`).join("");
+  write("kept.ts", body);
+  write("old name.ts", `// moved\n${body}`);
+  write("only-loses.ts", body);
+  git("add", "-A");
+  git("commit", "-qm", "init");
+  write("kept.ts", `${body}--- a/not-a-header\n+++ b/not-a-header\n`);
+  write("only-loses.ts", "line 1\n");
+  git("mv", "old name.ts", "new name.ts");
+  write("new name.ts", `// moved\n${body}one more\n`);
+  write("made.ts", "first\n");
+  git("add", "made.ts");
+
+  assert.deepEqual([...(await gainedByFile(dir, "HEAD", null))].sort(([a], [b]) => (a < b ? -1 : 1)), [
+    ["kept.ts", { from: "kept.ts", ranges: [[11, 12]] }],
+    ["made.ts", { from: null, ranges: [[1, 1]] }],
+    ["new name.ts", { from: "old name.ts", ranges: [[12, 12]] }],
+    ["only-loses.ts", { from: "only-loses.ts", ranges: [] }],
+  ]);
+  assert.deepEqual([...(await addedRanges(dir, "HEAD", null))].sort(([a], [b]) => (a < b ? -1 : 1))[0], ["kept.ts", [[11, 12]]]);
 });
 
 test("a name git quotes is read back as the path it names", () => {

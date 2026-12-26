@@ -59,16 +59,16 @@ export async function branchChange(root, { from, head, mergeBase = null, compare
     status !== null && compare ? onlyInHead(root, status, head) : NOTHING_PENDING,
     resolvePendingBases(root, mergeBase, status?.present ?? []),
   ]);
-  // Generated files leave with the path filter's rejects, by the corpus's own
-  // rule: a regenerated client was a MUST-FIX per site in code nobody writes by
-  // hand, judged against claims the map counted without it. The rule's other
-  // refusals stay in, because a file this run could not read is named rather
-  // than dropped. A symbolic link is not source either: its target is counted
+  // A file the corpus leaves out leaves here too, by its own rule: a
+  // regenerated client was a MUST-FIX per site in code nobody writes by hand,
+  // and a newer copy of a bundled project a finding per site in code somebody
+  // else wrote, judged against claims the map counted without either. A file
+  // this run could not read stays in, and is named. A symbolic link is not source either: its target is counted
   // where it is tracked, and read through the link its sites were charged
   // twice. Asked of the tree, where every examined row stands once the
   // pending edits are folded in.
   const examined = withPendingEdits(changed.filter((c) => isCorpusPath(c.path)), pending)
-    .filter((c) => dropOf(c.path) !== "generated" && !isLink(join(root, c.path)));
+    .filter((c) => !["generated", "excluded", "notSource"].includes(dropOf(c.path)) && !isLink(join(root, c.path)));
   const changedPaths = new Set(changed.map((c) => c.path));
   return {
     readable: diff.ok,
@@ -169,7 +169,13 @@ function namedRow(row) {
 }
 
 /** The line ranges each file gained from `from` to `to`, or to the working tree where `to` is null; null where git would not say. */
-export async function addedRanges(root, from, to = "HEAD", { timeout } = {}) {
+export async function addedRanges(root, from, to = "HEAD", bounds = {}) {
+  const gained = await gainedByFile(root, from, to, bounds);
+  return gained === null ? null : new Map([...gained].map(([path, { ranges }]) => [path, ranges]));
+}
+
+/** The same read with the path each file had at `from` beside its ranges: `{ from, ranges }` by path, `from` null for a file created since. */
+export async function gainedByFile(root, from, to = "HEAD", { timeout } = {}) {
   const r = await ask(root, [
     "-c", "core.quotePath=false", "-c", `diff.renameLimit=${RENAME_LIMIT}`,
     // A repository's own config can name a diff driver, a text conversion, a
@@ -185,20 +191,29 @@ export async function addedRanges(root, from, to = "HEAD", { timeout } = {}) {
   // ranges are unknown; an empty map would say there are none.
   if (r === null || r.code !== 0) return null;
   const byFile = new Map();
+  let was = null;
   let current = null;
   // A `+++` line is a file's name only between its `diff --git` line and its
   // first hunk: past that it is an added line whose own text starts with `++`.
   let inHeader = false;
+  // A file's name in a header, without the prefix this diff asked for, or null for the side that holds no file.
+  const named = (line, prefix) => {
+    const p = unquotePath(line.slice(4).replace(/\t$/, ""));
+    return p === "/dev/null" ? null : p.replace(prefix, "");
+  };
   for (const line of r.stdout.split("\n")) {
     if (line.startsWith("diff --git ")) {
       inHeader = true;
-      current = null;
+      was = current = null;
+      continue;
+    }
+    if (inHeader && line.startsWith("--- ")) {
+      was = named(line, /^a\//);
       continue;
     }
     if (inHeader && line.startsWith("+++ ")) {
-      const p = unquotePath(line.slice(4).replace(/\t$/, ""));
-      current = p === "/dev/null" ? null : p.replace(/^b\//, "");
-      if (current && !byFile.has(current)) byFile.set(current, []);
+      current = named(line, /^b\//);
+      if (current && !byFile.has(current)) byFile.set(current, { from: was, ranges: [] });
       continue;
     }
     const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
@@ -207,7 +222,7 @@ export async function addedRanges(root, from, to = "HEAD", { timeout } = {}) {
     if (!current) continue;
     const start = Number(m[1]);
     const count = m[2] === undefined ? 1 : Number(m[2]);
-    if (count > 0) byFile.get(current).push([start, start + count - 1]);
+    if (count > 0) byFile.get(current).ranges.push([start, start + count - 1]);
   }
   return byFile;
 }

@@ -22,7 +22,7 @@
  * evidence has to come from the file rather than from where it sits.
  */
 
-import { embeddedIn, familyOf, language } from "./langs.mjs";
+import { embeddedIn, familyOf, language, readAsText } from "./langs.mjs";
 import { byCode, dirOf, extOf, stemOf, withoutExtension } from "./paths.mjs";
 import {
   FAMILY_TEST_NAMES,
@@ -38,16 +38,54 @@ import {
   startsAtSeparator,
   TEST_TREES,
   TREE,
+  answersFor,
+  isInterface,
   withoutTree,
 } from "./test-shape.mjs";
 
 const familyAt = (rel) => familyOf(language(rel));
+const asText = (rel) => readAsText(language(rel));
 
-// The path a source file answers a test by: a package's own file answers as the module its directory is.
+// The paths a source file answers a test by: a package's own file answers as the module its directory is, and in
+// JavaScript, where `index` is a name a test spells too, as itself first.
 const answersAs = (rel) => {
   const dir = dirOf(rel);
-  return dir !== "" && stemOf(rel) === PACKAGE_FILE[familyAt(rel)] ? `${dir}${extOf(rel)}` : rel;
+  const family = familyAt(rel);
+  if (dir === "" || stemOf(rel) !== PACKAGE_FILE[family]) return [rel];
+  return family === "js" ? [rel, `${dir}${extOf(rel)}`] : [`${dir}${extOf(rel)}`];
 };
+// Each source once for every path it answers by, as `{ rel, as, dir }`.
+const placedAs = (rel) => answersAs(rel).map((as) => ({ rel, as, dir: dirOf(as) }));
+
+// The names a test of this file may carry. Read as text, one in lower case says nothing of case: Perl's `routes.t` is
+// about `Routes.pm` as it is about `Command/routes.pm`, and a directory of its path is written the same way.
+const testedAs = (as) => {
+  const stem = stemOf(as);
+  return asText(as) ? new Set([stem, stem.toLowerCase()]) : [stem];
+};
+const cased = (rel, dir) => (asText(rel) ? dir.toLowerCase() : dir);
+const bareOf = (f) => cased(f.rel, withoutTree(f.dir, familyAt(f.rel)));
+
+/** The files by group and by each name a test of one may carry. */
+function byTestedName(files, groupOf) {
+  const out = new Map();
+  for (const f of files) {
+    for (const name of testedAs(f.as)) {
+      const key = `${groupOf(f.rel)}\u0000${name}`;
+      if (!out.has(key)) out.set(key, []);
+      out.get(key).push(f);
+    }
+  }
+  return out;
+}
+
+/** The tests carrying a name a test of this path may carry. */
+function testsNamed(byStem, as) {
+  const held = [...testedAs(as)].flatMap((name) => (byStem.has(name) ? [byStem.get(name)] : []));
+  return held.length === 1 ? held[0] : held.flat();
+}
+
+const NUMBERED = /^\d{1,4}[-_](?=\p{L})/u;
 
 const namesakeStem = (rel) => {
   const stem = stemOf(rel);
@@ -205,13 +243,13 @@ function mirrorRoot(sourceDir, testDir, family) {
 function learnStemExtras(byStem, sourceFiles) {
   // Keyed by language as well as by name: `index.js` and `index_spec.rb` share
   // a stem and nothing else, and a Ruby spec is not a JavaScript module's test.
-  const stems = new Set(sourceFiles.map((f) => `${language(f.rel)}\u0000${stemOf(answersAs(f.rel))}`));
+  const stems = new Set(sourceFiles.flatMap((f) => answersAs(f.rel).map((as) => `${language(f.rel)}\u0000${stemOf(as)}`)));
   const perDir = new Map();
   const dirTotals = new Map();
   for (const candidates of byStem.values()) {
     for (const t of candidates) {
       dirTotals.set(t.dir, (dirTotals.get(t.dir) ?? 0) + 1);
-      const stem = namesakeStem(t.rel);
+      const { stem } = t;
       const lang = language(t.rel);
       if (stems.has(`${lang}\u0000${stem}`)) continue;
       // The longest covered name this one extends, so `badge_model` offers
@@ -240,17 +278,53 @@ function learnStemExtras(byStem, sourceFiles) {
   return learned;
 }
 
+/** A directory and each of its own tails, the longest first and the empty one last: `a/b`, `b`, ``. */
+function* tailsOf(dir) {
+  for (let tail = dir; tail !== ""; tail = tail.slice(tail.indexOf("/") + 1 || tail.length)) yield tail;
+  yield "";
+}
+
+const memo = (make) => {
+  const made = new Map();
+  return (key) => {
+    if (!made.has(key)) made.set(key, make(key));
+    return made.get(key);
+  };
+};
+
+/** The sources of one stem by every directory above them, so a test asks the project it sits in and not the whole list. */
+function byHead(sources) {
+  const heads = new Map();
+  for (const f of sources) {
+    for (let head = f.dir; ; head = dirOf(head)) {
+      if (!heads.has(head)) heads.set(head, []);
+      heads.get(head).push(f);
+      if (head === "") break;
+    }
+  }
+  return heads;
+}
+
 /**
- * How many trailing segments two directories share, once the tree words are
- * gone. `services/shipping/reports` shares three with itself and one with
- * `services/payments/reports`.
+ * The sources of one stem by every tail their directories end in once the tree
+ * words are gone, and by the paths an import may name them as, so a test finds
+ * the closest without asking each. Five hundred packages with an `index` and
+ * its test in each are a quarter of a million pairs.
  */
-function sharedTail(a, b) {
-  const x = a === "" ? [] : a.split("/");
-  const y = b === "" ? [] : b.split("/");
-  let n = 0;
-  while (n < x.length && n < y.length && x[x.length - 1 - n] === y[y.length - 1 - n]) n++;
-  return n;
+function byTail(sources) {
+  const tails = new Map();
+  const imports = new Map();
+  for (const f of sources) {
+    for (const tail of tailsOf(bareOf(f))) {
+      if (!tails.has(tail)) tails.set(tail, new Set());
+      tails.get(tail).add(f.rel);
+    }
+    for (const path of new Set([f.rel, withoutExtension(f.rel), withoutExtension(f.as)])) {
+      if (!imports.has(path)) imports.set(path, []);
+      imports.get(path).push(f.rel);
+    }
+  }
+  return { size: sources.length, tails, imports };
 }
 
 /**
@@ -281,27 +355,63 @@ function assignOwners(byStem, sourceFiles) {
   // Keyed by language as well as by name, the way `learnStemExtras` is: a Ruby
   // spec is not a JavaScript module's test, and letting one own the other's
   // stem took the spec off the file it was structurally written for.
-  const sourcesByStem = Map.groupBy(sourceFiles, (f) => `${ownerGroup(f.rel)}\u0000${stemOf(answersAs(f.rel))}`);
+  const sourcesByStem = byTestedName(sourceFiles, ownerGroup);
+  const heads = memo((key) => byHead(sourcesByStem.get(key) ?? []));
+  const indexed = memo((key) => byTail(sourcesByStem.get(key) ?? []));
+  const heldIn = memo((home) => {
+    const [group, stem, dir] = home.split("\u0000");
+    return byTail(heads(`${group}\u0000${stem}`).get(dir) ?? []);
+  });
 
   for (const [stem, candidates] of byStem) {
     for (const t of candidates) {
       // Per candidate, not per bucket: one stem holds every language that
       // spells it, so `foo_spec.rb` and `foo.test.js` sit together and each has
       // to be read against the sources of its own language.
-      t.owner = ownerAmong(t, sourcesByStem.get(`${language(t.rel)}\u0000${stem}`));
-      const components = sourcesByStem.get(`${componentsOf(familyAt(t.rel))}\u0000${stem}`);
+      t.owner = ownerAmong(t, indexed(`${t.group ?? language(t.rel)}\u0000${stem}`));
+      const key = `${componentsOf(familyAt(t.rel))}\u0000${stem}`;
       // A component under the test's own directory is nearer than any mirror:
       // shadcn-svelte's `message-scroller.test.ts` sits one level above the
       // component and shares one trailing segment with each of two docs copies.
       const home = homeOf(t.dir);
-      const held = home === "" ? [] : (components ?? []).filter((f) => `${dirOf(f.rel)}/`.startsWith(`${home}/`));
-      t.componentOwner = ownerAmong(t, components, held.length > 0 ? held : components);
+      const near = home === "" ? indexed(key) : heldIn(`${key}\u0000${home}`);
+      t.componentOwner = ownerAmong(t, indexed(key), near.size > 0 ? near : undefined);
     }
   }
 }
 
 const componentsOf = (family) => `${family} component`;
-const ownerGroup = (rel) => (embeddedIn(language(rel)) === null ? language(rel) : componentsOf(familyAt(rel)));
+// One test covers `cache.cc` and the `cache.h` that declares it, or `utils.ml` and `utils.mli`, so where a language is
+// read as text its interfaces are asked apart from what they declare.
+const ownerGroup = (rel) => {
+  if (asText(rel)) return `${answersFor(familyAt(rel))[0]}${isInterface(rel) ? " interface" : ""}`;
+  return embeddedIn(language(rel)) === null ? language(rel) : componentsOf(familyAt(rel));
+};
+
+/** A record of its own for each group of sources a test's name covers, since which one it was written for is asked per group. */
+function registerGroups(byStem, sourceFiles) {
+  // The groups each family's sources fall in, once per name rather than once per test of it.
+  const groupsByStem = new Map();
+  for (const f of sourceFiles) {
+    if (!asText(f.rel)) continue;
+    const family = familyAt(f.rel);
+    for (const name of answersAs(f.rel).flatMap((as) => [...testedAs(as)])) {
+      if (!groupsByStem.has(name)) groupsByStem.set(name, new Map());
+      const groups = groupsByStem.get(name);
+      if (!groups.has(family)) groups.set(family, new Set());
+      groups.get(family).add(ownerGroup(f.rel));
+    }
+  }
+  for (const [stem, candidates] of byStem) {
+    const held = groupsByStem.get(stem);
+    if (held === undefined) continue;
+    byStem.set(stem, candidates.flatMap((t) => {
+      const answered = answersFor(familyAt(t.rel));
+      const groups = new Set([...held].flatMap(([family, own]) => (answered.includes(family) ? [...own] : [])));
+      return groups.size === 0 ? [t] : [...groups].map((group) => ({ ...t, group }));
+    }));
+  }
+}
 
 // The directory a test is filed for: its own, less the test tree words it ends in.
 const homeOf = (dir) => {
@@ -310,9 +420,9 @@ const homeOf = (dir) => {
   return segments.join("/");
 };
 
-/** The one of `sources` this test answers, looked for by structure among `near`, or null. */
+/** The one of `sources` this test answers, looked for by structure among `near`, or null. Both are `byTail`'s. */
 function ownerAmong(t, sources, near = sources) {
-  if (!sources || sources.length < 2) return null;
+  if (sources.size < 2) return null;
   // Structure decides, the import edge breaks a tie, and where the two
   // disagree nothing is decided.
   //
@@ -325,44 +435,47 @@ function ownerAmong(t, sources, near = sources) {
   // file's posture everywhere else, and costs at worst the false positive
   // the whole pass exists to remove rather than the false negative that
   // would retire a real test.
-  let best = -1;
-  let winners = [];
-  for (const f of near) {
-    const n = sharedTail(t.bare, withoutTree(dirOf(answersAs(f.rel)), familyAt(f.rel)));
-    if (n > best) {
-      best = n;
-      winners = [f.rel];
-    } else if (n === best) winners.push(f.rel);
-  }
-  const imported = sources
-    .filter((f) => t.covers.has(f.rel) || t.covers.has(withoutExtension(f.rel)))
-    .map((f) => f.rel);
+  const winners = near.tails.get(tailsOf(cased(t.rel, t.bare)).find((tail) => near.tails.has(tail)));
+  const imported = [...new Set([...t.covers].flatMap((path) => sources.imports.get(path) ?? []))];
   // A test that imports one file and mirrors another has said two things.
-  if (winners.length === 1) return imported.length === 0 || imported.includes(winners[0]) ? winners[0] : null;
-  return imported.length === 1 && winners.includes(imported[0]) ? imported[0] : null;
+  if (winners.size === 1) {
+    const [only] = winners;
+    return imported.length === 0 || imported.includes(only) ? only : null;
+  }
+  return imported.length === 1 && winners.has(imported[0]) ? imported[0] : null;
 }
+
+// What `paired` holds where a test is written for no source this corpus can name: no path, so it matches none.
+const NOBODY = "";
 
 /**
  * The one source file each test file's own project holds under the stem the
  * test names, where the family's layout pairs the test's directory with a
  * project at all.
  *
- * Two sources of one stem in the project decide nothing: the stem alone
- * cannot say which the test was written for.
+ * Two sources of one stem in the project decide nothing, unless one repeats
+ * the test's own path: the stem alone cannot say which it was written for.
  */
 function assignPairs(byStem, sourceFiles) {
-  const sourcesByStem = Map.groupBy(sourceFiles, (f) => `${familyAt(f.rel)}\u0000${stemOf(answersAs(f.rel))}`);
+  const sourcesByStem = byTestedName(sourceFiles, (rel) => (asText(rel) ? ownerGroup(rel) : familyAt(rel)));
+  const heads = memo((key) => byHead(sourcesByStem.get(key) ?? []));
   const dirsOf = new Map();
   for (const [family, files] of Map.groupBy(sourceFiles, (f) => familyAt(f.rel))) {
-    dirsOf.set(family, [...new Set(files.map((f) => dirOf(answersAs(f.rel))))]);
+    dirsOf.set(family, [...new Set(files.map((f) => f.dir))]);
   }
   for (const [stem, candidates] of byStem) {
     for (const t of candidates) {
       const family = familyAt(t.rel);
       const inProject = pairedWith(t.dir, family, stem, dirsOf.get(family));
       if (inProject === null) continue;
-      const held = (sourcesByStem.get(`${family}\u0000${stem}`) ?? []).filter((f) => inProject(dirOf(answersAs(f.rel))));
-      if (held.length === 1) t.paired = held[0].rel;
+      const key = `${t.group ?? family}\u0000${stem}`;
+      const all = sourcesByStem.get(key) ?? [];
+      const held = (inProject.project === undefined ? all : heads(key).get(inProject.project) ?? []).filter((f) => inProject(f.dir));
+      // Of several, the one whose own path the test's repeats: `t/mojolicious/routes.t` for `lib/Mojolicious/Routes.pm`.
+      const mirrored = held.length > 1 && t.group ? held.filter((f) => bareOf(f) === cased(t.rel, t.bare)) : held;
+      if (mirrored.length === 1) t.paired = mirrored[0].rel;
+      // Read as text, its path fits several sources alike and none is beside it: ten sample projects each hold a `HomeController.scala`.
+      if (t.group && held.length === 0 && all.length > 1 && t.owner === null) t.paired = NOBODY;
     }
   }
 }
@@ -378,21 +491,19 @@ function assignPairs(byStem, sourceFiles) {
  * whose own name the spec spells read untested.
  */
 function registerLearnedSpellings(byStem, sourceFiles) {
+  const inDir = Map.groupBy([...byStem.values()].flat(), (t) => t.dir);
   for (const [dir, extras] of learnStemExtras(byStem, sourceFiles)) {
-    for (const candidates of [...byStem.values()]) {
-      for (const t of candidates) {
-        if (t.dir !== dir) continue;
-        const stem = namesakeStem(t.rel);
-        for (const key of extras) {
-          const [lang, extra] = key.split("\u0000");
-          if (language(t.rel) !== lang) continue;
-          if (!stem.endsWith(extra) || stem.length === extra.length) continue;
-          const covered = stem.slice(0, -extra.length);
-          if (!byStem.has(covered)) byStem.set(covered, []);
-          const bucket = byStem.get(covered);
-          if (bucket.some((c) => c.rel === t.rel)) continue;
-          bucket.push({ ...t });
-        }
+    for (const t of inDir.get(dir)) {
+      const { stem } = t;
+      for (const key of extras) {
+        const [lang, extra] = key.split("\u0000");
+        if (language(t.rel) !== lang) continue;
+        if (!stem.endsWith(extra) || stem.length === extra.length) continue;
+        const covered = stem.slice(0, -extra.length);
+        if (!byStem.has(covered)) byStem.set(covered, []);
+        const bucket = byStem.get(covered);
+        if (bucket.some((c) => c.rel === t.rel)) continue;
+        bucket.push({ ...t });
       }
     }
   }
@@ -415,19 +526,28 @@ function registerLearnedSpellings(byStem, sourceFiles) {
  */
 export function namesakeIndex(testFiles, sourceFiles = null) {
   const byStem = new Map();
+  const named = (rel, stem) => `${familyAt(rel)}\0${stem}`;
+  const numbered = new Set((sourceFiles ?? []).filter((f) => NUMBERED.test(stemOf(f.rel))).map((f) => named(f.rel, stemOf(f.rel))));
   for (const t of testFiles) {
-    const stem = namesakeStem(t.rel);
+    let stem = namesakeStem(t.rel);
+    // One read as text may be numbered to run in order: `07-api_helpers_spec.lua` covers `api_helpers.lua`, unless
+    // the source is numbered too, as `10-setup.sh` is.
+    if (FAMILY_TEST_NAMES[familyAt(t.rel)] && asText(t.rel) && !numbered.has(named(t.rel, stem))) stem = stem.replace(NUMBERED, "");
     if (!byStem.has(stem)) byStem.set(stem, []);
     const dir = dirOf(t.rel);
     // `owner` is null until the corpus decides one, never absent: an absent key
     // would make "nobody asked" and "nobody owns it" the same reading.
-    byStem.get(stem).push({ rel: t.rel, dir, bare: withoutTree(dir, familyAt(t.rel)), covers: coversOf(t), owner: null, componentOwner: null, paired: null });
+    byStem.get(stem).push({ rel: t.rel, stem, dir, bare: withoutTree(dir, familyAt(t.rel)), covers: coversOf(t), owner: null, componentOwner: null, paired: null });
   }
   if (sourceFiles !== null) registerLearnedSpellings(byStem, sourceFiles);
+  if (sourceFiles !== null) registerGroups(byStem, sourceFiles);
   // This order picks the root that gets rendered.
   for (const candidates of byStem.values()) candidates.sort((a, b) => byCode(a.rel, b.rel));
-  if (sourceFiles !== null) assignOwners(byStem, sourceFiles);
-  if (sourceFiles !== null) assignPairs(byStem, sourceFiles);
+  if (sourceFiles !== null) {
+    const placed = sourceFiles.flatMap((f) => placedAs(f.rel));
+    assignOwners(byStem, placed);
+    assignPairs(byStem, placed);
+  }
   return byStem;
 }
 
@@ -454,16 +574,17 @@ export function namesakeCompanions(sourceFiles, testFiles, rootPath = "", byStem
   let inline = 0;
   // A paired match shares no path with its source, so where it votes is settled once the mirrors have voted.
   const pairedAt = [];
-  for (const f of sourceFiles) {
+  const credited = new Set();
+  for (const { f, as, dir: fDir } of sourceFiles.flatMap((f) => placedAs(f.rel).map((at) => ({ f, ...at })))) {
+    if (credited.has(f.rel)) continue;
     if (f.facets?.inlineTests === true) {
       inline++;
       continue;
     }
-    const answers = answersAs(f.rel);
-    const fDir = dirOf(answers);
     const family = familyAt(f.rel);
     const component = embeddedIn(language(f.rel)) !== null;
-    const tail = tailOf(answers, rootPath);
+    const group = ownerGroup(f.rel);
+    const tail = tailOf(as, rootPath);
     // The tail with the tree words dropped, falling back to the whole
     // directory's when that leaves nothing. A tail that is only tree words is
     // the most ordinary layout there is: at `packages/foo` the tail of
@@ -488,9 +609,10 @@ export function namesakeCompanions(sourceFiles, testFiles, rootPath = "", byStem
     const top = shell && fDir.startsWith(`${shell}/`) ? fDir.slice(shell.length + 1) : fDir;
     const flatPair = tail === "" && !top.includes("/");
     // The two spellings an import may use for this file: with its extension, and
-    // without, which is how TypeScript and every bundler write it. Split once
-    // here rather than once per candidate that shares the stem.
-    const noExtension = withoutExtension(f.rel);
+    // without, which is how TypeScript and every bundler write it, and an index
+    // is named by its directory alone. Split once here rather than once per
+    // candidate that shares the stem.
+    const noExtension = withoutExtension(as);
     let matched = false;
     let prefix = null;
     // Whether anything structural answered at all, even where what it named was
@@ -512,7 +634,8 @@ export function namesakeCompanions(sourceFiles, testFiles, rootPath = "", byStem
     // prints and settles a shape it does not contain.
     let kept = null;
     let pair = null;
-    for (const t of byStem.get(stemOf(answers)) ?? []) {
+    for (const t of testsNamed(byStem, as)) {
+      if ((t.group ?? group) !== group) continue;
       // A test its build pairs with one source was written for that one, whatever else its path lines up with.
       if (t.paired !== null && t.paired !== f.rel) continue;
       // Another source in the corpus is the one this test was written for, so
@@ -538,7 +661,7 @@ export function namesakeCompanions(sourceFiles, testFiles, rootPath = "", byStem
       // the ordinary shape in every React repository there is. This branch
       // keeps asking `language`, because a bare basename at the top of two
       // trees is the one match with no structure behind it at all.
-      if (familyAt(t.rel) !== family) continue;
+      if (!answersFor(familyAt(t.rel)).includes(family)) continue;
       const topLevel =
         flatPair &&
         TREE.has(t.dir.split("/")[0]) &&
@@ -560,9 +683,14 @@ export function namesakeCompanions(sourceFiles, testFiles, rootPath = "", byStem
       // And the candidate's own top segment has to be a tree the repository
       // keeps tests in, or any deeper directory that happens to share a tail
       // answers.
+      //
+      // Asked of a directory's own files, the one source the whole corpus gave
+      // this test to needs no more of its path: fastapi's `docs_src` counted 224
+      // files that each directory below it, of the same files, counted none of.
       const rootMirror =
         tail === "" &&
-        (mirrors(t.bare, rootBare) ||
+        (owner === f.rel ||
+          mirrors(t.bare, rootBare) ||
           (t.bare !== "" && TEST_TREES.has(t.dir.split("/")[0]) && mirrors(rootBare, t.bare)));
       const whole =
         tail === "" ? rootMirror || topLevel : t.dir === tail || t.dir.endsWith(`/${tail}`);
@@ -593,6 +721,7 @@ export function namesakeCompanions(sourceFiles, testFiles, rootPath = "", byStem
       else if (kept === null || (!inside(kept, rootPath) && inside(t.dir, rootPath))) kept = t.dir;
     }
     if (!matched) continue;
+    credited.add(f.rel);
     // One vote per answered source file, so the top vote and the count it is
     // halved against below are counts of the same thing. A repository holding
     // both a `spec` and a `test` tree answers some files from each.

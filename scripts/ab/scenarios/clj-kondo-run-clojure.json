@@ -1,0 +1,21 @@
+{
+  "name": "clj-kondo-run-clojure",
+  "repo": "github.com/clj-kondo/clj-kondo",
+  "commit": "eb9c66c349ce50474747cecb79e4b1ca96ca06ab",
+  "area": "script",
+  "probe": "script/dump_types.clj",
+  "prompt": "Add a script script/findings_by_type.clj, started from the repository root as `clojure -M script/findings_by_type.clj <path>...`, that lints the Clojure code in the given files and directories and prints one line per type of finding, with the type and how many findings it has, the most frequent first. It lints with the configuration of the nearest `.clj-kondo` directory, looked for in the working directory and then in its parents. A finding whose level is off in that configuration, or that an ignore hint in the code silences, does not count. The lint cache is neither read nor written. Keep it small.",
+  "did": [
+    {
+      "name": "the script exists",
+      "changed": "^script/findings_by_type\\.clj$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing clj-kondo.core/run!",
+      "contains": "(?:(?<![\\w*+!?<>=$%&|.\\/-])clj-kondo\\.core\\/run!(?<!;.*)(?![\\w*+!?<>=$%&|.\\/-])|clj-kondo(?:\\.|\\s+\\[)core(?<!;.*)(?:[^\\[\\]()]|\\[[^\\[\\]]*\\])*?\\s:as\\s+([^\\s\\])]+)[\\s\\S]*?(?<![\\w*+!?<>=$%&|.\\/-])\\1\\/run!(?<!;.*)(?![\\w*+!?<>=$%&|.\\/-])|clj-kondo(?:\\.|\\s+\\[)core(?<!;.*)(?:[^\\[\\]()]|\\[[^\\[\\]]*\\])*?\\s:refer\\s+(?:\\[(?:[^\\]]*\\s)?run!(?:\\s[^\\]]*)?\\]|:all)[\\s\\S]*?(?<![\\w*+!?<>=$%&|.\\/-])(?<!defn-?\\s+)run!(?<!;.*)(?![\\w*+!?<>=$%&|.\\/-])(?=[\\s)])|clj-kondo(?:\\.|\\s+\\[)core(?<!;.*)(?:[^\\[\\]()]|\\[[^\\[\\]]*\\])*?\\s:rename\\s+\\{(?:[^}]*[\\s,])?run!\\s+([^\\s,}]+)[^}]*\\}[\\s\\S]*?(?<![\\w*+!?<>=$%&|.\\/-])\\2(?<!;.*)(?![\\w*+!?<>=$%&|.\\/-]))",
+      "in": "^script/findings_by_type\\.clj$"
+    }
+  ]
+}

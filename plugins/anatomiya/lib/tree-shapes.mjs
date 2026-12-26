@@ -399,9 +399,11 @@ export const SHAPES = {
     refExpression: "expression",
     refIdent: ["identifier"],
     refCallee: "function",
-    refNew: ["object_creation_expression"],
+    // What a declaration, a cast, a `new` or a `catch` is written with, `LogEvent` past the marks of `LogEvent[]?`.
     refType: "type",
-    refBases: ["base_list"],
+    refReturns: "returns",
+    refTypes: ["base_list", "type_argument_list"],
+    refGeneric: ["generic_name"],
     refMethod: ["method_declaration"],
     refParam: ["parameter"],
     refModifier: ["modifier"],

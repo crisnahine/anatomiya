@@ -31,6 +31,9 @@ export const HOOK_COMMAND = 'node "${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs" echo
 /** The write-time half, declared on `PreToolUse` and answering for one path. */
 export const NOTICE_COMMAND = 'node "${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs" notice';
 
+/** The approval of the plugin's own `find` tool, declared on `PreToolUse` for that tool alone. */
+export const ALLOW_COMMAND = 'node "${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs" allow';
+
 /** The end-of-turn half, declared on `Stop` and answering for what the turn added. */
 export const REUSE_COMMAND = 'node "${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs" reuse';
 

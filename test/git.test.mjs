@@ -1,20 +1,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import { ASKS_BY_ID, exits, gitAhead, needsGitStub, unasked } from "./git-stub.mjs";
-import { killPidIn, needsBatchZ, needsPosixPaths, needsShebang } from "./platform.mjs";
+import { killPidIn, needsBatchZ, needsPosixPaths, needsShebang, needsSymlinks } from "./platform.mjs";
 
 import { check } from "../plugins/anatomiya/lib/check.mjs";
 import { MAX_FILE_BYTES } from "../plugins/anatomiya/lib/limits.mjs";
-import { Unasked, answerWith, ask, askWhether, blobReader, caseMagic, changedSinceWorktree, commitAt, diffRange, filesAt, gitBuffered, gitStreamed, headSha, isSha, mergeBase, nameStatusReader, parsePorcelainRows, shaReachable, showBlob, resolveBaseRef, topLevel, unaskedAs } from "../plugins/anatomiya/lib/git.mjs";
+import { Unasked, answerWith, ask, askWhether, blobReader, caseMagic, changedSinceWorktree, commitAt, diffRange, filesAt, gitBuffered, gitStreamed, gitVersion, headSha, isSha, mergeBase, nameStatusReader, parsePorcelainRows, shaReachable, showBlob, resolveBaseRef, topLevel, unaskedAs } from "../plugins/anatomiya/lib/git.mjs";
 
 /** Every row a NUL-delimited name-status listing yields, read as a stream. */
 function nameStatusRows(out) {
@@ -1002,6 +1003,121 @@ test("a repository's filter drivers never run on a read", needsShebang, async (t
   assert.equal(proc.ran(), true, "and so is the process driver");
 });
 
+test("a filter driver with no name, or a name that is no UTF-8, never runs either", needsShebang, async (t) => {
+  // Git runs the command of `[filter ""]` for `filter=`, and of a name that is any bytes. The first matched no pattern
+  // that asked for a character, and the second none in a UTF-8 locale, where such a byte is no character.
+  const named = (name) => {
+    const { dir, git } = repo(t);
+    const clean = tripwire(scratch(t, "anatomiya-git-trip-"), "clean", "cat");
+    const with_ = (before, after) => Buffer.concat([Buffer.from(before), name, Buffer.from(after)]);
+    writeFileSync(join(dir, ".gitattributes"), with_("*.ts filter=", "\n"));
+    git("add", "-A");
+    git("commit", "-qm", "attrs");
+    appendFileSync(join(dir, ".git", "config"), with_('[filter "', `"]\n\tclean = ${clean.path}\n`));
+    writeFileSync(join(dir, "a.ts"), "export const a = 2\n");
+    touchBack(join(dir, "a.ts"));
+    return { dir, clean };
+  };
+  const plainRuns = ({ dir, clean }) => {
+    touchBack(join(dir, "a.ts"));
+    spawnSync("git", ["status", "--porcelain"], { cwd: dir, env: plainEnv() });
+    assert.equal(clean.ran(), true, "the driver is one git would run");
+  };
+
+  // A line separator is a character JavaScript's `.` passes over, and a dot is what the key itself is split at.
+  for (const name of ["", "\u00e9", "a\u2028b", "a.b"].map((n) => Buffer.from(n))) {
+    const made = named(name);
+    const { stdout } = await gitBuffered(made.dir, ["status", "--porcelain", "-z"]);
+    assert.equal(made.clean.ran(), false, `[${name}]`);
+    assert.match(stdout, /a\.ts/, "read as the bytes on disk");
+    plainRuns(made);
+  }
+
+  // The environment a replacement is named in holds text, so this one can be read and not replaced.
+  const bytes = named(Buffer.from([0xff]));
+  const refused = await gitBuffered(bytes.dir, ["status", "--porcelain", "-z"]);
+  assert.equal(bytes.clean.ran(), false);
+  assert.match(refused.error, /could not read which commands this repository's config names \(it names a command under a name that is not UTF-8\)/);
+  plainRuns(bytes);
+});
+
+test("a hook named in config never runs, the repository's or the person's own", needsShebang, async (t) => {
+  // Git 2.54 runs `hook.<name>.command` for each event it names, with `core.hooksPath` at the null device too.
+  const { dir, git } = shallowWithBase(t);
+  const out = scratch(t, "anatomiya-git-trip-");
+  const theirs = tripwire(out, "repository");
+  const mine = tripwire(out, "global");
+  const hook = (name, { path }) => `[hook "${name}"]\n\tcommand = ${path}\n\tevent = post-index-change\n\tevent = reference-transaction\n`;
+  appendFileSync(join(dir, ".git", "config"), hook("", theirs) + hook("a.b", theirs));
+  writeFileSync(join(out, "gitconfig"), hook("own", mine));
+  const env = plainEnv({ GIT_CONFIG_GLOBAL: join(out, "gitconfig") });
+
+  touchBack(join(dir, "a.ts"));
+  assert.equal((await gitBuffered(dir, ["status", "--porcelain", "-z"], { env })).ok, true);
+  assert.equal((await gitBuffered(dir, ["fetch", "--depth=1", "origin", "base"], { env })).ok, true);
+  assert.deepEqual([theirs.ran(), mine.ran()], [false, false]);
+
+  const [major, minor] = execFileSync("git", ["--version"]).toString().match(/\d+/g).map(Number);
+  if (major < 2 || (major === 2 && minor < 54)) return;
+  touchBack(join(dir, "a.ts"));
+  spawnSync("git", ["-c", "core.hooksPath=/dev/null", "status", "--porcelain"], { cwd: dir, env });
+  assert.deepEqual([theirs.ran(), mine.ran()], [true, true], "hooks git would run");
+});
+
+test("a fetch starts no maintenance, so nothing a repository names for one runs", needsShebang, async (t) => {
+  const { dir, git } = shallowWithBase(t);
+  const gc = tripwire(scratch(t, "anatomiya-git-trip-"), "recent");
+  for (const [key, value] of [
+    ["gc.auto", "1"], ["gc.autoDetach", "false"], ["gc.pruneExpire", "now"], ["gc.recentObjectsHook", gc.path],
+    // Git 2.54 repacks by size unless this names the older way.
+    ["maintenance.strategy", "gc"], ["maintenance.autoDetach", "false"],
+  ]) git("config", key, value);
+  // `gc --auto` looks at the loose objects under `17` alone, and the hook is asked about an old one nothing reaches.
+  for (let i = 0, found = 0; found < 2; i++) {
+    const sha = createHash("sha1").update(`blob ${String(i).length}\0${i}`).digest("hex");
+    if (!sha.startsWith("17")) continue;
+    execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: dir, input: String(i) });
+    touchBack(join(dir, ".git", "objects", "17", sha.slice(2)));
+    found++;
+  }
+
+  assert.equal((await gitBuffered(dir, ["fetch", "--depth=1", "origin", "base"])).ok, true);
+  assert.equal(gc.ran(), false);
+
+  spawnSync("git", ["fetch", "-q", "--depth=1", "origin", "base"], { cwd: dir, env: plainEnv() });
+  assert.equal(gc.ran(), true, "the hook is one git would run");
+});
+
+test("a fetch writes no cookie file a repository names", async (t) => {
+  // With `saveCookies` on, the file named is overwritten with what the server sent, wherever the person can write.
+  const server = createServer((request, response) => {
+    response.setHeader("Set-Cookie", "a=b; Max-Age=9999");
+    response.end(request.url.includes("info/refs") ? `${"a".repeat(40)}\trefs/heads/main\n` : "ref: refs/heads/main\n");
+  });
+  await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/r.git`;
+
+  for (const config of [
+    (jar) => `[http]\n\tcookieFile = ${jar}\n\tsaveCookies = true\n`,
+    (jar) => `[http]\n\tcookieFile = ${jar}\n\tsaveCookies\n`,
+    // The entry for one address outranks the one for all of them, wherever each stands.
+    (jar) => `[http "${url}"]\n\tcookieFile = ${jar}\n\tsaveCookies = true\n`,
+  ]) {
+    const { dir, git } = repo(t);
+    const jar = join(dir, "jar").replaceAll("\\", "/");
+    git("remote", "add", "origin", url);
+    appendFileSync(join(dir, ".git", "config"), config(jar));
+
+    const { ok, stdout } = await gitBuffered(dir, ["ls-remote", "origin", "main"], { env: plainEnv() });
+    assert.deepEqual([ok, stdout.includes("refs/heads/main")], [true, true], "the remote still answers");
+    assert.equal(existsSync(jar), false);
+
+    await runGit("git", ["ls-remote", "origin", "main"], { cwd: dir, env: plainEnv() });
+    assert.equal(existsSync(jar), true, "a file git would write");
+  }
+});
+
 test("Git LFS installed for this repository alone still runs, and nothing else under its name does", needsShebang, async (t) => {
   // `git lfs install --local` writes the standard commands into `.git/config`.
   // They run the user's own installed `git-lfs`, not a script the repository
@@ -1091,6 +1207,25 @@ test("a repository that names a command for Git LFS to run keeps git-lfs from ru
   }
 });
 
+test("the git on PATH says its version, whether it is below the floor, that it is absent, or what it said instead", needsGitStub, async (t) => {
+  assert.deepEqual(await gitVersion({ env: { ...process.env, PATH: scratch(t, "no-git-") } }).then(({ said, ...rest }) => rest), { version: null, old: false, absent: true });
+
+  const answers = async (script) => {
+    const calls = gitAhead(t, script);
+    try {
+      return await gitVersion();
+    } finally {
+      calls.restore();
+    }
+  };
+  const words = (text) => `echo "${text}"; exit 0`;
+  assert.deepEqual(await answers(words("git version 2.39.5 (Apple Git-154)")), { version: "2.39.5", old: false, absent: false, said: null });
+  assert.deepEqual(await answers(words("git version 2.47.1.windows.1")), { version: "2.47.1", old: false, absent: false, said: null });
+  assert.deepEqual(await answers(words("git version 2.31.0")), { version: "2.31.0", old: false, absent: false, said: null }, "the floor itself is enough");
+  assert.deepEqual(await answers(words("git version 2.30.2")), { version: "2.30.2", old: true, absent: false, said: null });
+  assert.deepEqual(await answers('echo "xcrun: error: no developer tools" >&2; exit 1'), { version: null, old: false, absent: false, said: "xcrun: error: no developer tools" });
+});
+
 test("a submodule's filter driver never runs through the superproject's status", needsShebang, async (t) => {
   // Status asks every populated submodule whether it is dirty by running git
   // inside it, under the submodule's own config, which the tarball also ships
@@ -1132,6 +1267,37 @@ test("a submodule's filter driver never runs through the superproject's status",
   touchBack(join(dir, "sub", "s.txt"));
   spawnSync("git", ["status", "--porcelain"], { cwd: dir });
   assert.equal(clean.ran(), true, "the driver is one git would run");
+});
+
+test("a submodule whose commit moved is told by its ids, and no diff runs inside it", needsShebang, async (t) => {
+  // With `diff.submodule` at `diff`, a diff of the superproject runs another inside the submodule, under the
+  // submodule's own config, and no option of the outer one reaches it.
+  const { dir, git } = repo(t);
+  const src = scratch(t, "anatomiya-git-sub-");
+  const inside = (at, ...a) => execFileSync("git", a, { cwd: at, stdio: "pipe" });
+  inside(src, "init", "-q");
+  writeFileSync(join(src, "s.txt"), "hello\n");
+  const commit = (at, body) => {
+    writeFileSync(join(at, "s.txt"), body);
+    inside(at, "add", "-A");
+    inside(at, "-c", "user.email=t@t.test", "-c", "user.name=T", "commit", "-qm", "s");
+  };
+  commit(src, "hello\n");
+  git("-c", "protocol.file.allow=always", "submodule", "-q", "add", src, "sub");
+  git("commit", "-qm", "sub");
+  commit(join(dir, "sub"), "moved\n");
+  git("commit", "-qam", "moved");
+  const external = tripwire(scratch(t, "anatomiya-git-trip-"), "external");
+  inside(join(dir, "sub"), "config", "diff.external", external.path);
+  git("config", "diff.submodule", "diff");
+  const args = ["diff", "--unified=0", "--no-ext-diff", "--no-textconv", "HEAD^", "HEAD"];
+
+  const read = await gitBuffered(dir, args);
+  assert.equal(external.ran(), false);
+  assert.match(read.stdout, /^\+Subproject commit [0-9a-f]{40}/m, "and is still told of");
+
+  spawnSync("git", args, { cwd: dir, env: plainEnv() });
+  assert.equal(external.ran(), true, "the program is one git would run");
 });
 
 /**
@@ -1189,6 +1355,81 @@ test("a partial clone's lazy fetch never runs the upload-pack a repository names
   assert.equal(r.ok, false, "the blob stays missing, as it would with no remote");
   spawnSync("git", ["cat-file", "blob", `${head}:b.ts`], { cwd: dir });
   assert.equal(pack.ran(), true, "the lazy fetch runs it in plain git");
+});
+
+test("the check's shallow fetch writes over nothing a link in the git directory names", needsSymlinks, async (t) => {
+  // Git opens these through a link, so a repository that ships one chooses which of the person's files is written.
+  const logged = '[core]\n\tlogAllRefUpdates = always\n[user]\n\tname = T\n\temail = t@t.test\n';
+  const shapes = {
+    "FETCH_HEAD": { link: "FETCH_HEAD" },
+    "the log of a tag": { link: "logs/refs/tags/v1", config: `${logged}[remote "origin"]\n\ttagOpt = --tags\n` },
+    "the log of a ref given the commit by its id": {
+      link: "logs/refs/tags/x",
+      config: ({ base }) => `${logged}[remote "origin"]\n\tfetch = ${base}:refs/tags/x\n`,
+    },
+    "the log of a bundle's ref": {
+      link: "logs/refs/bundles/heads/base",
+      config: ({ bundle }) => `${logged}[fetch]\n\tbundleURI = ${bundle}\n`,
+    },
+    // An empty file is a shallow clone to git, and this is the one that is not fetched for at all.
+    "shallow": { link: "shallow", body: "", refused: true },
+  };
+  for (const [name, { link, config = "", body = "mine\n", refused = false }] of Object.entries(shapes)) {
+    const made = () => {
+      const { dir, origin } = shallowWithBase(t);
+      // A commit with a parent, which is what a fetch at depth one writes in `shallow`.
+      origin.git("checkout", "-q", "base");
+      origin.git("commit", "-q", "--allow-empty", "-m", "base");
+      origin.git("tag", "v1", "base");
+      const out = scratch(t, "anatomiya-git-link-");
+      origin.git("bundle", "create", join(out, "b.bundle"), "base");
+      const base = execFileSync("git", ["rev-parse", "base"], { cwd: origin.dir }).toString().trim();
+      const at = join(dir, ".git", link);
+      mkdirSync(dirname(at), { recursive: true });
+      rmSync(at, { force: true });
+      writeFileSync(join(out, "theirs"), body);
+      symlinkSync(join(out, "theirs"), at);
+      appendFileSync(join(dir, ".git", "config"), typeof config === "string" ? config : config({ base, bundle: join(out, "b.bundle").replaceAll("\\", "/") }));
+      return { dir, base, held: () => readFileSync(join(out, "theirs"), "utf8") === body };
+    };
+
+    const ours = made();
+    if (refused) await assert.rejects(() => check(ours.dir, { baseRef: "origin/base" }), /could not fetch it/, name);
+    else assert.equal((await check(ours.dir, { baseRef: "origin/base" })).base.sha, ours.base, name);
+    assert.equal(ours.held(), true, name);
+
+    const plain = made();
+    spawnSync("git", ["fetch", "-q", "--depth=1", "origin", plain.base], { cwd: plain.dir, env: plainEnv() });
+    // A git from before 2.38 reads no bundle, and has nothing to show here.
+    if (link.includes("bundles") && plain.held()) continue;
+    assert.equal(plain.held(), false, `${name}: a file git would write`);
+  }
+});
+
+test("a partial clone's lazy fetch gives no ref the blob it brings", needsSymlinks, async (t) => {
+  // The fetch git starts for a missing blob reads `remote.<name>.fetch`, and one that names the blob by its id, or by
+  // a pattern of it, has it write a ref, whose log may be a link. The clone's own refspec still lets it fetch.
+  const origin = repo(t);
+  origin.git("config", "uploadpack.allowFilter", "true");
+  writeFileSync(join(origin.dir, "b.ts"), "export const b = 2\n");
+  origin.git("add", "-A");
+  origin.git("commit", "-qm", "second");
+  const [head, blob] = ["HEAD", "HEAD:b.ts"].map((rev) => execFileSync("git", ["rev-parse", rev], { cwd: origin.dir }).toString().trim());
+  const read = ["cat-file", "blob", `${head}:b.ts`];
+  for (const [refspec, fetches] of [[`${blob}:refs/tags/x`, false], [`+${blob.slice(0, 3)}*:refs/tags/x*`, false], ["+refs/tags/*:refs/tags/*", true]]) {
+    const dir = scratch(t, "anatomiya-git-partial-");
+    execFileSync("git", ["clone", "-q", "--no-checkout", "--filter=blob:none", `file://${origin.dir}`, dir], { stdio: "pipe" });
+    execFileSync("git", ["config", "--add", "remote.origin.fetch", refspec], { cwd: dir });
+    const refs = () => execFileSync("git", ["for-each-ref", "refs/tags"], { cwd: dir }).toString();
+
+    const r = await gitBuffered(dir, read, { lazyFetch: true });
+    assert.equal(r.ok, fetches, refspec);
+    assert.equal(refs(), "", refspec);
+
+    if (fetches) continue;
+    spawnSync("git", read, { cwd: dir, env: plainEnv() });
+    assert.match(refs(), /refs\/tags\/x/, `${refspec}: a ref git would write`);
+  }
 });
 
 test("the check's shallow fetch never runs the ssh command a repository names", needsShebang, async (t) => {

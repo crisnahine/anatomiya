@@ -340,8 +340,8 @@ test("the corpus tallies every file it has no language for, by extension", async
   // hand-built record would pass whatever the scan actually stored.
   const dir = repo(t, (d, { git, write }) => {
     for (let i = 0; i < 4; i++) write(`src/a${i}.ts`, `export const a${i} = 1\n`);
-    for (let i = 0; i < 3; i++) write(`Sources/Core/m${i}.swift`, `func f${i}() -> Int { ${i} }\n`);
-    write("Sources/Api/n0.swift", "func g() -> Int { 0 }\n");
+    for (let i = 0; i < 3; i++) write(`styles/core/m${i}.css`, `.m${i} { top: ${i}px }\n`);
+    write("styles/api/n0.css", ".n { top: 0 }\n");
     write("README.md", "# hi\n");
     git("add", "-A");
     git("commit", "-qm", "init");
@@ -349,7 +349,7 @@ test("the corpus tallies every file it has no language for, by extension", async
 
   const result = await scan(dir);
 
-  assert.deepEqual(result.corpus.otherExts, [[".swift", 4], [".md", 1]]);
+  assert.deepEqual(result.corpus.otherExts, [[".css", 4], [".md", 1]]);
   assert.equal("scriptOnly" in result.corpus, false, "a repository with no component carries no count of them");
   assert.equal(result.corpus.files, 4, "and the source count is the four it can read");
 });
@@ -1733,6 +1733,33 @@ test("a directory of components becomes an area that counts its scripts and its 
   assert.match(lines, /^- of 17 \.vue and \.svelte files only the script block is read, not the template$/m);
 });
 
+test("an area of a language no row is scored for has a file where a line names what is taken from it or what it calls, and none otherwise", async (t) => {
+  const dir = repo(t, (d, { git, write }) => {
+    write("src/lib/text.nim", "proc trimName*(s: string): string = s\n");
+    for (let i = 0; i < 6; i++) {
+      write(`src/lib/part${i}.nim`, `let part${i}* = ${i}\n`);
+      write(`src/pages/page${i}.nim`, `import ../lib/text\n\nproc show${i}*() =\n  echo trimName("x")\n`);
+      write(`src/data/row${i}.nim`, `let row${i}* = ${i}\n`);
+    }
+    git("add", "-A");
+    git("commit", "-qm", "init");
+  });
+
+  const result = await scan(dir);
+  assert.deepEqual(result.areas.map((a) => [a.path, a.dimensions, a.reused, a.called]), [
+    ["src/lib", [], [{ name: "trimName", file: "src/lib/text.nim", importers: 6 }], []],
+    ["src/pages", [], [], [{ name: "trimName", file: "src/lib/text.nim", callers: 6 }]],
+  ]);
+  const plan = planMap(result);
+  const bodies = plan.targets.claude.write.map((w) => w.body);
+  assert.equal(bodies.filter((b) => /^most imported from here: trimName \(6 files\)$/m.test(b)).length, 1);
+  assert.equal(bodies.filter((b) => /^functions files here call from elsewhere: trimName in src\/lib\/text\.nim \(6 files\)$/m.test(b)).length, 1);
+  const overview = bodies.find((b) => b.includes("# Repository map"));
+  assert.match(overview, /^- 2 areas, each in its own file/m);
+  assert.match(overview, /^- 6 source files sit in a directory nothing was counted in$/m);
+  assert.match(overview, new RegExp(`^Generated files: ${bodies.length} under `, "m"), "the overview counts the files that are written");
+});
+
 test("a claim counted over a Gemfile names it, not the label the kinds line gives a file with no extension", async (t) => {
   const rescued = "begin\n  run\nrescue StandardError => e\n  warn e\nend\n";
   const dir = repo(t, (d, { git, write }) => {
@@ -2500,4 +2527,21 @@ test("a repository with no commit records a walk that read nothing", async (t) =
   assert.equal(cochange.read, 0);
   assert.equal(cochange.tip, null);
   assert.deepEqual(cochange.claims, []);
+});
+
+test("a directory renamed since the pin keeps the hands that wrote it", async (t) => {
+  const dir = repo(t, (d, { git, write, author, pin }) => {
+    for (let i = 0; i < 20; i++) write(`src/old/m${i}.ts`, moduleSource(i));
+    git("add", "-A");
+    git("commit", "-qm", "init");
+    author("second@t.test");
+    for (let i = 20; i < 40; i++) write(`src/old/m${i}.ts`, moduleSource(i));
+    git("add", "-A");
+    git("commit", "-qm", "second hand");
+    pin([{ path: "src/old", files: Array.from({ length: 40 }, (_, i) => `src/old/m${i}.ts`) }]);
+    git("mv", "src/old", "src/fresh");
+    git("commit", "-qm", "rename");
+  });
+  const d = dimension(await scan(dir), "src/fresh", "module_state_const");
+  assert.deepEqual([d.authors, d.gate, d.states], [2, null, "claim"]);
 });

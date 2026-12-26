@@ -550,11 +550,13 @@ test("the sibling rosters survive the round trip", (t) => {
   const reused = [{ name: "getFullName", file: "src/utils/user.ts", importers: 42 }];
   const base = result([dim()]);
 
-  writeFacts(dir, { ...base, areas: [{ ...base.areas[0], imports, reused }] });
+  const called = [{ name: "request", file: "src/lib/http.ts", callers: 7 }];
+  writeFacts(dir, { ...base, areas: [{ ...base.areas[0], imports, reused, called }] });
   const { facts } = readFacts(dir);
 
   assert.deepEqual(facts.areas[0].imports, imports);
   assert.deepEqual(facts.areas[0].reused, reused);
+  assert.deepEqual(facts.areas[0].called, called);
 });
 
 test("an area with no import surface stores neither roster as a measured empty one", (t) => {

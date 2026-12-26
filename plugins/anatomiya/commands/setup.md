@@ -1,5 +1,6 @@
 ---
 description: Install what this plugin's own parser needs, in the plugin's own directory
+disable-model-invocation: true
 ---
 
 Install the packages the node-hosted engines load, and nothing else: `oxc-parser` and
@@ -32,9 +33,9 @@ ways: a first line where nothing was installed at all, and an engine line where 
    is not the file the plugin shipped, or names `grammars.json`, is fixed by reinstalling the
    plugin, and setup run for it prints that line, installs nothing for it, and ends non-zero.
 
-5. **Do not open the generated files with the Read tool.** Reading a context file permanently
-   suppresses its automatic injection for the rest of the session. Use `cat` or `head` through
-   Bash if you need to show one.
+5. **Do not open the generated files with the Read tool, or with a bare `cat` or `head`.** Claude Code
+   counts each as a read of that file, and one it has read it no longer loads by itself. To show one,
+   pipe it: `cat <file> | head -400`.
 
 Setup ends one of nine ways, and its output says which. Show the output, then do what the ending
 asks:

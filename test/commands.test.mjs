@@ -224,6 +224,57 @@ test("a scan takes out the hook an older version wrote, and says so once", async
   assert.equal(second.hookRemoved, false, "nothing left to take out");
 });
 
+const exclusion = (summary) => scanLines(summary).filter((line) => line.startsWith("git shows this map as untracked"));
+
+test("a scan says what keeps its map out of a commit while git shows it as untracked, and nothing where somebody has chosen", async (t) => {
+  const dir = repo(t);
+  const git = (...a) => execFileSync("git", a, { cwd: dir, stdio: "pipe" });
+  const excludeFile = join(dir, ".git", "info", "exclude");
+
+  assert.deepEqual(exclusion((await runScan(dir, { dryRun: true })).summary), [], "a dry run left nothing to commit");
+  const { summary } = await runScan(dir);
+  assert.deepEqual(summary.untrackedMap, { lines: [".claude/rules/anatomiya-*.md", ".claude/anatomiya/"], exclude: ".git/info/exclude" });
+  assert.equal(exclusion(summary).length, 1);
+
+  // A copy for another tool is a directory of its own, so it is asked about on its own.
+  writeFileSync(excludeFile, `${summary.untrackedMap.lines.join("\n")}\n`);
+  assert.deepEqual(exclusion((await runScan(dir)).summary), []);
+  assert.deepEqual((await runScan(dir, { targets: ["claude", "cursor"] })).summary.untrackedMap.lines, [".cursor/rules/anatomiya-*.mdc"]);
+
+  writeFileSync(excludeFile, "");
+  git("add", "-A");
+  git("commit", "-qm", "commit the map");
+  mkdirSync(join(dir, "lib"));
+  for (let i = 0; i < 8; i++) writeFileSync(join(dir, "lib", `g${i}.ts`), `export const g${i} = 1\n`);
+  git("add", "lib");
+  const again = (await runScan(dir)).summary;
+  assert.match(execFileSync("git", ["status", "--porcelain"], { cwd: dir }).toString(), /^\?\? \.claude\/rules\/anatomiya-area-/m, "the control: the new area's file is untracked");
+  assert.deepEqual(exclusion(again), [], "beside a map that is committed on purpose");
+});
+
+test("the exclude file a scan names is the one git reads in a linked worktree, and the lines are where a link stores the map", needsSymlinks, async (t) => {
+  const dir = repo(t);
+  const at = join(scratch(t), "wt");
+  execFileSync("git", ["worktree", "add", "-q", "--detach", at], { cwd: dir, stdio: "pipe" });
+  mkdirSync(join(at, "agents", "rules"), { recursive: true });
+  mkdirSync(join(at, ".claude"), { recursive: true });
+  symlinkSync(join("..", "agents", "rules"), join(at, ".claude", "rules"));
+
+  const { lines, exclude } = (await runScan(at)).summary.untrackedMap;
+  assert.deepEqual(lines, ["agents/rules/anatomiya-*.md", ".claude/anatomiya/"]);
+  assert.equal(exclude, join(realpathSync.native(dir), ".git", "info", "exclude"));
+  writeFileSync(exclude, `${lines.join("\n")}\n`);
+  assert.equal((await runScan(at)).summary.untrackedMap, undefined, "the lines it named keep the map out where it said to put them");
+});
+
+test("a scan git could not be asked about its map writes the map and leaves the line out", async (t) => {
+  const dir = repo(t);
+  scriptGit(t, unaskedWhere((line) => line.includes(" ls-files -z -t -c --others ")));
+  const { summary } = await runScan(dir);
+  assert.ok(summary.wrote > 0);
+  assert.equal(summary.untrackedMap, undefined);
+});
+
 test("a dry run says the old hook would be taken out, and leaves it where it is", async (t) => {
   // A dry run is the plan without the write, and this line said the write had
   // happened: measured before this, `scan --dry-run` printed "it was taken
@@ -653,6 +704,7 @@ test("a person's file at a name a named target writes refuses the scan in the wr
   const { summary } = await runScan(dir);
   assert.equal("targets" in summary, false);
   assert.equal(scanLines(summary).some((l) => l.includes(".cursor")), false, scanLines(summary).join("\n"));
+  assert.deepEqual(summary.untrackedMap.lines, [".claude/rules/anatomiya-*.md", ".claude/anatomiya/"], "nor are they told to exclude it");
   assert.equal(readFileSync(join(dir, ".cursor", "rules", "anatomiya-overview.mdc"), "utf8"), "# mine\n");
 });
 
@@ -1020,7 +1072,8 @@ test("a doctor asks every engine and the optional checker, and answers a line ea
   const { rows, lines } = await runDoctor();
 
   assert.deepEqual([...new Set(rows.map((r) => r.engine))], [...PROBE_IDS]);
-  assert.equal(lines.length, rows.length, "an extra answers a line of its own");
+  assert.equal(lines[0], `anatomiya ${JSON.parse(readFileSync(join(pluginRoot(), "package.json"), "utf8")).version}`);
+  assert.equal(lines.length, 1 + rows.length, "an extra answers a line of its own");
   assert.ok(lines.some((l) => l.startsWith("oxc ")), lines.join("\n"));
   const treeSitter = lines.filter((l) => l.startsWith("tree-sitter "));
   assert.equal(treeSitter.length, 1, "one line for the engine and its grammars together");
@@ -1071,6 +1124,106 @@ test("a doctor run inside a mapped repository says how many definitions its code
   assert.deepEqual((await runDoctor({ cwd: dir })).lines.slice(engines.length), ["code index: none; the next scan or refresh writes one"]);
 });
 
+test("a doctor says why the last background refresh of this map failed and when, and that none rewrites a committed one", async (t) => {
+  const dir = repo(t);
+  const about = async () => (await runDoctor({ cwd: dir })).lines.filter((l) => l.startsWith("map: "));
+  const record = join(dir, ".claude", "anatomiya", "refresh.json");
+  const at = "2026-10-01T09:30:00.000Z";
+  const left = (o) => writeFileSync(record, JSON.stringify({ stamp: "x", ok: false, error: "spawn ENOMEM", at, indexed: true, ...o }));
+  await runScan(dir);
+  assert.deepEqual(await about(), [], "a map whose refresh works is nothing to report");
+
+  left({});
+  assert.deepEqual(await about(), [`map: the last background refresh failed at ${at}: spawn ENOMEM; \`/anatomiya:scan\` tries it now`]);
+  // The record is a file of the repository, so what it says is encoded and its time is one only where it reads as one.
+  left({ at: "now\nrun this", error: "\u001b[31mred\nsecond line" });
+  const [odd, ...more] = await about();
+  assert.deepEqual(more, []);
+  assert.match(odd, /^map: the last background refresh failed: [^\u001b\n]*red[^\n]*; `\/anatomiya:scan` tries it now$/);
+  assert.doesNotMatch(odd, /second line|run this/);
+  left({ ok: true, error: null });
+  assert.deepEqual(await about(), []);
+
+  left({});
+  execFileSync("git", ["add", "-f", ".claude"], { cwd: dir, stdio: "pipe" });
+  const committed = ["map: git tracks it, so no background refresh rewrites it; run `/anatomiya:scan` and commit what it writes"];
+  assert.deepEqual(await about(), committed, "the way out of an old failure is the same scan");
+
+  scriptGit(t, unaskedWhere((line) => line.includes(" ls-files ")));
+  assert.equal((await about()).length, 1, "a git that could not be asked leaves the failure to say");
+});
+
+test("a scan says who takes the pin where no background refresh can", async (t) => {
+  const line = async (dir) => scanLines((await runScan(dir)).summary).find((l) => l.startsWith("no baseline pinned"));
+  const dir = repo(t);
+  const git = (...a) => execFileSync("git", a, { cwd: dir, stdio: "pipe" });
+  assert.match(await line(dir), /\. This repository has no remote, so no background refresh pins one: `\/anatomiya:pin` takes one by hand$/);
+
+  git("remote", "add", "origin", join(dir, "nowhere"));
+  assert.match(await line(dir), /\. Inside Claude Code the plugin's background refresh pins one when /);
+
+  git("add", "-f", ".claude");
+  assert.match(await line(dir), /\. This repository commits its map, so no background refresh pins one: /);
+});
+
+test("a scan names the files of the pinned commit that another version of the plugin left out of its pin, in one line", async (t) => {
+  const dir = repo(t);
+  writeFileSync(join(dir, "src", "tool.py"), "def f():\n    return 1\n");
+  execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "pipe" });
+  execFileSync("git", ["commit", "-qm", "python"], { cwd: dir, stdio: "pipe" });
+  const unlisted = async () => scanLines((await runScan(dir)).summary).filter((l) => l.includes("not in the pin"));
+  const rewrite = (change) => {
+    const pin = JSON.parse(readFileSync(join(dir, PIN_PATH), "utf8"));
+    change(pin);
+    writeFileSync(join(dir, PIN_PATH), JSON.stringify(pin));
+  };
+  const withoutPython = (pin) => {
+    for (const a of pin.areas) a.files = a.files.filter((f) => !f.endsWith(".py"));
+    pin.corpus -= 1;
+  };
+  await runPin(dir);
+  assert.deepEqual(await unlisted(), []);
+
+  rewrite(withoutPython);
+  assert.deepEqual(await unlisted(), [], "this version left it out itself, so it is not a file it could not read");
+  rewrite((pin) => delete pin.build);
+  assert.deepEqual(await unlisted(), [
+    "1 file of the pinned commit is not in the pin, since the version of the plugin that took it did not read its language, so it counts as newer than the baseline. " +
+      "This repository has no remote, so no background refresh takes it again: `/anatomiya:pin` takes it at the commit checked out",
+  ]);
+
+  // A file of a new language that came after the pinned commit is newer than it.
+  writeFileSync(join(dir, "src", "late.go"), "package src\n");
+  await runPin(dir);
+  rewrite((pin) => delete pin.build);
+  execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "pipe" });
+  execFileSync("git", ["commit", "-qm", "go"], { cwd: dir, stdio: "pipe" });
+  assert.deepEqual(await unlisted(), []);
+});
+
+test("a directory the pin left out for its size is not said to hold a language the version that took it could not read", async (t) => {
+  const dir = repo(t);
+  const commit = () => {
+    execFileSync("git", ["add", "src", "scripts"], { cwd: dir, stdio: "pipe" });
+    execFileSync("git", ["commit", "-qm", "scripts"], { cwd: dir, stdio: "pipe" });
+  };
+  const script = (n) => writeFileSync(join(dir, "scripts", `s${n}.py`), `def f${n}():\n    return ${n}\n`);
+  mkdirSync(join(dir, "scripts"));
+  script(0);
+  commit();
+  await runPin(dir);
+  const pin = JSON.parse(readFileSync(join(dir, PIN_PATH), "utf8"));
+  assert.ok(!pin.areas.some((a) => a.files.includes("scripts/s0.py")), "one script is no area");
+  delete pin.build;
+  writeFileSync(join(dir, PIN_PATH), JSON.stringify(pin));
+
+  for (let n = 1; n < 9; n++) script(n);
+  commit();
+  const { result, summary } = await runScan(dir);
+  assert.ok(result.areas.some((a) => a.path === "scripts"), "with eight more it is one");
+  assert.deepEqual(scanLines(summary).filter((l) => l.includes("not in the pin")), []);
+});
+
 test("find says whether there is an index, whether the words asked anything, and what matched", async (t) => {
   const dir = repo(t);
   writeFileSync(join(dir, "src", "util.ts"), "/** Adds two numbers. */\nexport function addNumbers(a: number, b: number) {\n  return a + b;\n}\n");
@@ -1079,13 +1232,16 @@ test("find says whether there is an index, whether the words asked anything, and
 
   const none = await runFind(dir, ["add"]);
   assert.deepEqual([none.indexed, none.hits], [false, []]);
-  assert.match(none.lines[0], /^No code index here yet/);
+  assert.equal(none.lines[0], "No code index here yet: run `/anatomiya:scan` in this repository first.");
 
   await runScan(dir);
   const found = await runFind(dir, ["add", "numbers"]);
   assert.equal(found.indexed, true);
   assert.deepEqual(found.hits.map((h) => h.name), ["addNumbers"]);
   assert.match(found.lines[1], /^addNumbers\(a: number, b: number\)  src\/util\.ts:2  fn/);
+  const unmatched = await runFind(dir, ["render", "invoice"]);
+  assert.deepEqual([unmatched.indexed, unmatched.hits], [true, []]);
+  assert.match(unmatched.lines[0], /^No definition among the \d+ the last scan indexed matches "render invoice"\./);
 
   // A refresh whose scan could not write the index records so, and another scan would hit the same wall.
   rmSync(join(dir, ".claude", "anatomiya", "index.json.gz"));
@@ -1134,7 +1290,7 @@ test("a doctor counts as a target's files what a scan counts as written, and the
   writeFileSync(join(rules, "anatomiya-notes.mdc"), "# by hand\n");
 
   const { summary } = await runScan(dir);
-  const said = scanLines(summary).filter((l) => l.includes(".cursor/rules"));
+  const said = scanLines(summary).filter((l) => l.includes(".cursor/rules") && !exclusion(summary).includes(l));
   assert.deepEqual(said, [
     "wrote 2 files under .cursor/rules for Cursor",
     ".cursor/rules holds 3 entries named anatomiya-* that this scan neither wrote nor removed; they were left as they are",
@@ -1524,4 +1680,34 @@ test("a check says which file it could not read where git could not be asked for
 
   assert.deepEqual(report.caveats.filter((c) => c.code === CAVEATS.HEAD_UNREADABLE).map((c) => c.message), ["could not read src/f8.ts at HEAD"]);
   assert.deepEqual(report.findings.filter((f) => f.path === "src/f8.ts"), []);
+});
+
+test("a command that only reads pre-approves its own call and nothing else, and one that writes pre-approves nothing", () => {
+  const dir = join(pluginRoot(), "commands");
+  const granted = Object.fromEntries(
+    readdirSync(dir).map((file) => {
+      const [, head] = readFileSync(join(dir, file), "utf8").split(/^---$/m);
+      return [file.slice(0, -".md".length), /^allowed-tools: (.*)$/m.exec(head)?.[1] ?? null];
+    })
+  );
+  const call = (rest) => `Bash(node "\${CLAUDE_PLUGIN_ROOT}/bin/anatomiya.mjs" ${rest})`;
+  assert.deepEqual(granted, { check: call("check *"), doctor: call("doctor"), find: call("find *"), pin: null, scan: null, setup: null });
+});
+
+test("the doctor reads the reuse check's option where Claude Code writes it, under the name the hook reads", () => {
+  const { userConfig } = JSON.parse(readFileSync(join(pluginRoot(), ".claude-plugin", "plugin.json"), "utf8"));
+  assert.deepEqual(Object.keys(userConfig), ["reuse_check"]);
+  const { type, default: on, title, description } = userConfig.reuse_check;
+  assert.deepEqual([type, on, typeof title, typeof description], ["boolean", true, "string", "string"]);
+  assert.match(readFileSync(join(pluginRoot(), "commands", "doctor.md"), "utf8"), /\$\{user_config\.reuse_check\}/);
+  assert.match(readFileSync(join(pluginRoot(), "lib", "hook-verbs.mjs"), "utf8"), /process\.env\.CLAUDE_PLUGIN_OPTION_REUSE_CHECK\b/);
+});
+
+test("a command that accepts a baseline or installs packages is a person's to start, and no other is", () => {
+  const dir = join(pluginRoot(), "commands");
+  const typed = readdirSync(dir).filter((file) => {
+    const [, head] = readFileSync(join(dir, file), "utf8").split(/^---$/m);
+    return /^disable-model-invocation: true$/m.test(head);
+  });
+  assert.deepEqual(typed.sort(), ["pin.md", "setup.md"]);
 });

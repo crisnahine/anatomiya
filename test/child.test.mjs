@@ -2,10 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { needsShebang } from "./platform.mjs";
+import { needsProcessGroups, needsShebang } from "./platform.mjs";
 import { guardedChild, absentInterpreter, retryOnce } from "../plugins/anatomiya/lib/child.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "anatomiya-child-"));
@@ -258,6 +258,38 @@ test("a kill in the tick of a start that failed signals nothing", { ...needsSheb
     spawn: { started: false, killedBy: "asked" },
     fork: { started: false, killedBy: "asked" },
   });
+});
+
+test("a child killed with its family takes what it started with it, and one killed alone does not", needsProcessGroups, async () => {
+  const alive = (pid) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  const gone = async (pid) => {
+    // A killed process is there until it is reaped, a moment after the signal.
+    for (let i = 0; i < 50 && alive(pid); i++) await new Promise((done) => setTimeout(done, 100));
+    return !alive(pid);
+  };
+  const path = child("parent", `import { spawn } from "node:child_process";
+    const held = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    process.send(held.pid);
+    setInterval(() => {}, 1000);\n`);
+  const started = async (family) => {
+    const sup = guardedChild({ kind: "fork", modulePath: path, stdio: STDIO, stderrBytes: 64, wallMs: 60_000, family });
+    const [held] = await once(sup.child, "message");
+    sup.settle();
+    sup.kill("test");
+    await closed(sup.child);
+    return held;
+  };
+
+  assert.equal(await gone(await started(true)), true, "what it started went with it");
+  const left = await started(false);
+  assert.equal(alive(left), true, "the control: killed alone, it leaves that running");
+  process.kill(left, "SIGKILL");
 });
 
 test("a kill of a child a spawner stands in for is the stand-in's to send", () => {

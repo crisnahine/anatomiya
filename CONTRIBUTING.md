@@ -4,7 +4,7 @@ Everyone taking part here keeps to the [code of conduct](CODE_OF_CONDUCT.md). A 
 reported privately, the way [SECURITY.md](SECURITY.md#reporting-a-vulnerability) says, and never in
 a public issue.
 
-Read `DECISIONS.md` first. It is 381 numbered rows, each one a measurement or a review finding
+Read `DECISIONS.md` first. It is 403 numbered rows, each one a measurement or a review finding
 reduced to the decision it forces on the code. It is the build contract, and most questions you will
 have about why something is shaped the way it is are answered there. The file is the index: one short
 line per row, with the decision, a one-word status and a link. The measurement behind a row and what
@@ -266,6 +266,15 @@ Where the code goes:
 - `plugins/anatomiya/lib/dimensions-rails.mjs` Rails schema and migrations, also prism
 - `plugins/anatomiya/lib/dimensions-tree.mjs` the rows asked of Python, PHP, Go, Java, C#, Rust and Kotlin, in
   `TREE_DIMENSIONS`, walking a plain copy of a tree-sitter tree through `walkTree`
+- `plugins/anatomiya/lib/dimensions-lexical.mjs` the rows asked of the languages read as text, in
+  `LEXICAL_DIMENSIONS`, walking the definitions of one file through `walkLexical`
+- `plugins/anatomiya/lib/lexical-shapes.mjs` how each of those languages writes a definition, and
+  `lexical-languages.json` what its comments, strings and extensions are
+- `plugins/anatomiya/lib/lexical-read.mjs` the definitions of one file: the language's shape over the text
+  `lexical-mask.mjs` blanked, C-like languages by their braces (`lexical-braces.mjs`), what documents each
+  (`lexical-docs.mjs`) and what the file calls (`lexical-calls.mjs`)
+- `plugins/anatomiya/lib/declared.mjs` which declaration, a C prototype or an Ada specification's, documents a
+  definition that has no doc of its own (H63)
 - `plugins/anatomiya/lib/tree-shapes.mjs` what each grammar calls a function, a class, a comment, a handler and an
   import, and the imports, calls and definitions the code index and the reuse line read. One of the two files that spell a grammar's node type or field name: the other is the
   oracle in `scripts/measure-inert.mjs`, which reads the grammars apart from the rule it measures
@@ -277,9 +286,9 @@ Where the code goes:
 - `plugins/anatomiya/lib/dimensions-naming.mjs` the learned rows, and `NAMING_CORPUS`, the filename row the reducer
   composes off the corpus rather than off a tree
 
-Sixteen modules hold no row and sit under the scan, the hooks or both. A change to how a file is written, how a
+Twenty-two modules hold no row and sit under the scan, the check, the hooks or several of them. A change to how a file is written, how a
 lock is taken, what a transcript record says, when the echo delivers, which added lines the reuse check asks
-about or how a history walk is fed goes in the one that owns it:
+about, which claims a changed file breaks or how a history walk is fed goes in the one that owns it:
 
 - `plugins/anatomiya/lib/store.mjs` how a file this tool writes reaches the disk: the staged name
   and its reading, `writeTemp` and `atomic`, the 64 MiB bound on a read, `putBack`, and
@@ -312,6 +321,24 @@ about or how a history walk is fed goes in the one that owns it:
   removal, which only a scan runs (A24, A25)
 - `plugins/anatomiya/lib/find-command.mjs` the `find` command, apart from the other commands so
   its arm loads the index reader and the query side and none of the scan (H60, A124)
+- `plugins/anatomiya/lib/judge.mjs` the one judge: the parses of each changed file at both ends, the
+  sites the change introduced and the verdict on each, over the files, the base and the cap its caller
+  hands it. `check` and the end-of-turn style check both go through `judgeSites`, so a session is never
+  told to change a line the check passes (A131)
+- `plugins/anatomiya/lib/session-change.mjs` what this session changed in one checkout, read once for
+  every question a stop asks: the files its own calls wrote, the lines each gained and the path the base
+  holds it at (A91, A129, A131)
+- `plugins/anatomiya/lib/stop.mjs` the one answer to the `Stop` hook: when it may speak, the block that
+  holds the reuse ask with the broken claims beneath it, the record of the next stop, and which marks the
+  transcript already holds (A91, A131)
+- `plugins/anatomiya/lib/style.mjs` the end-of-turn style check as the hook's process sees it: the judge's
+  own process, its clock and its scratch directory, and the words that hand a broken claim back. It loads no
+  dimension and no parser (A131)
+- `plugins/anatomiya/lib/session-judge.mjs` the style check as the judge's process sees it: which findings
+  a stop hands back, the map read, and the drift cap asked of the check's own function. `style-worker.mjs`
+  is the fork shell around it (A131)
+- `plugins/anatomiya/lib/moves.mjs` which file each new one was moved from, by text alone, for a plain `mv`
+  git pairs nothing of (A131)
 - `plugins/anatomiya/lib/inert.mjs` which of a file's lines define nothing callable, the one question
   the end-of-turn reuse check asks: `inertLinesOf`, the line rules of oxc and prism, and
   `REUSE_PARSE_MS`, the second every file of one stop shares: the line rules' reads, and the
@@ -375,7 +402,7 @@ hands it no node of such a file, by the one rule in `test-shape.mjs`, and the fi
 vote with, which the check enforces inside and a model default is held to (C74).
 
 A row is a visitor of the one walk its engine takes over each file (B49): `walk` for JavaScript,
-`walkRuby` for Ruby, `walkTree` for a tree-sitter tree. Its file declares `visitor` and nothing else: `dimensions.mjs` gives every
+`walkRuby` for Ruby, `walkTree` for a tree-sitter tree, `walkLexical` for a language read as text. Its file declares `visitor` and nothing else: `dimensions.mjs` gives every
 visitor row its `run` with `fromVisitor` on its engine's walk, so the check and the tests can still
 ask one row at a time. Work that needs the whole file goes in an optional `done()` after the walk. A
 row that never walks, because it reads `program.body` alone, declares `run` instead.
@@ -433,6 +460,9 @@ opposite, and it is hand-written because a machine negation names nothing for th
 because writing the inverse out loud is where an inverse that is really a defect becomes visible.
 Where the other side is a defect rather than a style, the value is an explicit `null` with the reason
 beside it. An absent key is not a third state, and `npm run check:docs` fails on one.
+Where the inverse is worth telling a session and a site that breaks it is no mistake, as a comment
+somebody wrote in a directory that has none, the row says `counterUnjudged: true` as well: the area
+file states the inverse and `check` holds nobody to it.
 
 `claim` is rendered to the agent, so write it as a statement about the code, not a verdict about the
 repository. A rendered `1.0` next to a principle's name reads as a philosophical endorsement instead
@@ -554,8 +584,9 @@ other: run the suite on it, and move the grammars it turns away before it merges
 A language new to the engine is these sites, in order:
 
 1. `plugins/anatomiya/lib/langs.mjs`: a `grammar(id, exts)` declaration and its place in
-   `LANGUAGES`, with `placeTests` on the declaration where the language's tool collects a test by
-   where the file sits, as cargo does (B21). `grammar()` answers `null` for it and nothing fails
+   `LANGUAGES`, and its line out of `lexical-languages.json` where it is read as text today, since two
+   declarations of one id refuse to load. `placeTests` goes on the declaration where the language's tool
+   collects a test by where the file sits, as cargo does (B21). `grammar()` answers `null` for it and nothing fails
    on a language that needed one: its tests by place are read as source. `rootPackage: true`
    belongs there too where the language's build makes the repository root a package like any
    directory, as Go's does: `grammar()` answers `false`, and a root package then sits in no area
@@ -588,7 +619,7 @@ A language new to the engine is these sites, in order:
 8. the sentences `npm run check:docs` holds to the registry: `SECURITY.md` names the grammar's
    `package@version`, every sentence that counts the grammars, in words or digits (`seven grammars`,
    `7 grammar files`), counts one more,
-   and so does the count of declarations in `docs/decisions/B21.md` (`The registry holds twelve
+   and so does the count of declarations in `docs/decisions/B21.md` (`The registry holds 286
    declarations`)
 9. by hand, every place that lists the languages by name. No gate reads these, so a list left at
    seven names passes:
@@ -615,6 +646,22 @@ A language new to the engine is these sites, in order:
 `test/langs.test.mjs` and `test/parse-contract.test.mjs` pin the list of ids and fail until the
 new one is in it. Before anything ships, measure how much of three real repositories the grammar
 leaves unread, and write the rate into `docs/decisions/B63.md` beside the others.
+
+A language read as text is a smaller change, and needs no grammar:
+
+1. `plugins/anatomiya/lib/lexical-languages.json`: one line, its id, name, extensions and whole filenames, its
+   comment marks and its strings, those a backslash escapes in under `strings` and the others under `rawStrings`
+2. `plugins/anatomiya/lib/lexical-shapes.mjs`: an entry in `OWN` only where the shared words miss its definitions,
+   and then a sample in `test/lexical-samples.mjs`, which `test/lexical-shapes.test.mjs` asks for
+3. `plugins/anatomiya/lib/test-shape.mjs`: its entry in `LEXICAL_TEST_NAMES` where its tools read a test by a name
+   the shared ones miss
+4. `node scripts/languages.mjs`, which writes `docs/languages.md`
+5. the count of declarations in `docs/decisions/B21.md` and above in this file, and the count of languages wherever
+   `npm run check:docs` then names it, `site/index.html` among them. By hand, since no gate reads them there: the
+   count of languages in `docs/decisions/B21.md` and `docs/decisions/B84.md`
+
+A row about style is asked of it only once its reader was scored against a real parser: `MEASURED` in
+`plugins/anatomiya/lib/dimensions-lexical.mjs` holds those.
 
 A component language, a third beside `.vue` and `.svelte` such as `.astro`, is no grammar of this
 engine. Its script blocks are read on the `oxc` engine (B52), and it is these sites, in order:
@@ -659,22 +706,29 @@ order:
 4. the test file that holds the cases of the row's file: `test/dimensions.test.mjs` for
    `dimensions-base.mjs`, `test/naming.test.mjs` for `dimensions-naming.mjs`, `test/ruby.test.mjs`
    for `dimensions-ruby.mjs`, and the namesake test for the others: a conforming case, a violating
-   case, and one case that must not be counted at all
+   case, and one case that must not be counted at all. A row that throws there fails with what it
+   threw. Four more tests read every row and can fail on a new one. A JavaScript row needs its
+   entry in `EXPECTED` in `test/component-rows.test.mjs`, what a person reading each component would
+   answer, and for Vue and for Svelte its key in `HOLDS` or its reason in `EXCLUDED` in
+   `test/component-fixtures.mjs`; a site in the shared source of `test/dimensions-extra.test.mjs`
+   where `dimensions-extra.mjs` holds it; and one in `ROWS_SOURCE` in `test/walk.test.mjs`, which
+   lets three rows go without. A claim of any language that ends on a mark, such as `)`, needs its
+   line in `SCOPED` in `test/render.test.mjs`
 5. `npm run defaults:seed` writes the key's entry in `plugins/anatomiya/lib/model-defaults.json`, seeded unmeasured.
    It reads `none` and fails open, so the row keeps stating until somebody measures it
 6. `test/fixtures/counter-pins.mjs` the counter pin: `ELIGIBLE` where the row carries a
    counter-claim, `REFUSED` where it refuses one, with the reason beside it. A review gate too (C6)
 7. `CHANGELOG.md` a line under `## [Unreleased]`
 8. `README.md`, `docs/usage.md` and section 4 of `docs/how-it-works.md`, which state how many rows
-   ship and how many speak each language
+   ship and how many speak each language, and the row's own line in section 4's table
 
 Then `node scripts/check-docs.mjs`. It reaches four of the eight in one run, with the move beside
-each: the intake row, the model default, the counter pin, and the two counts. Two of those four it
-will only ever report rather than write: the intake row and the counter pin are decisions, and a
-checker that wrote them would be deciding for you. The witness pair is held elsewhere, by
-`test/applicability.test.mjs`, which fails on a shipped row that has none. The last two are held by
-nothing at all: the test beside the row's own file, and the changelog line. Those are on you and on
-whoever reviews it.
+each: the intake row, the model default, the counter pin, and the counts with the table line. Two of
+those four it will only ever report rather than write: the intake row and the counter pin are
+decisions, and a checker that wrote them would be deciding for you. The witness pair is held
+elsewhere, by `test/applicability.test.mjs`, which fails on a shipped row that has none. The last
+two are held by nothing at all: the test beside the row's own file, and the changelog line. Those
+are on you and on whoever reviews it.
 
 A row that asks another engine a question a shipped row already asks goes under its own key, and
 into `SIBLINGS` in `test/registry.test.mjs` beside the rows that ask it: the test holds each

@@ -42,6 +42,9 @@ const BY_KEY = new Map(REGISTRY.map((row) => [row.key, row]));
 
 export const REGISTRY_KEYS = new Set(BY_KEY.keys());
 
+/** The languages a claim is asked of. Every other one is in the map for its definitions alone. */
+export const ASKED_LANGS = new Set(REGISTRY.flatMap((row) => row.langs));
+
 const BY_KIND = new Map(KINDS.map((kind) => [kind, Object.freeze(REGISTRY.filter((row) => row.kind === kind))]));
 
 /** The rows counted one way: a tree walk, a fold over the corpus, or a companion match. */

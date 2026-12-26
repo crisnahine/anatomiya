@@ -165,7 +165,7 @@ if ("IntersectionObserver" in window) {
   }
 }
 
-// The modules and the index load when the section comes near, not with the page: the index is a quarter of a megabyte.
+// The modules and the index load when the section comes near, not with the page: the index is a third of a megabyte.
 const find = document.getElementById("find");
 const form = find.querySelector(".find-form");
 const input = find.querySelector("#find-q");

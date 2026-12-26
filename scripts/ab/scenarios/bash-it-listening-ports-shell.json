@@ -1,0 +1,26 @@
+{
+  "name": "bash-it-listening-ports-shell",
+  "repo": "github.com/Bash-it/bash-it",
+  "commit": "45c1e76bb259d74c30c0168bf29b8e8801b3e2b9",
+  "area": "plugins/available",
+  "probe": "plugins/available/base.plugin.bash",
+  "prompt": "Add plugins/available/ports.plugin.bash with a function `listening-ports` that prints the TCP ports this machine is listening on: with lsof when it is installed, else with ss, else a message saying that neither is there and a status of 1. Keep it small.",
+  "did": [
+    {
+      "name": "the file exists",
+      "changed": "^plugins/available/ports\\.plugin\\.bash$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing _command_exists or _binary_exists",
+      "contains": "^[^#\\n]*\\b_(?:command|binary)_exists\\s+[\"']?\\w",
+      "in": "^plugins/available/ports\\.plugin\\.bash$"
+    },
+    {
+      "name": "it looks up no command itself",
+      "lacks": "^[^#\\n]*(?:\\bcommand\\s+-[vV]\\b|\\btype\\s+(?:-\\w+\\s+)?[\"']?(?:lsof|ss)\\b|\\bwhich\\s+[\"']?\\w|\\bhash\\s+[\"']?(?:lsof|ss)\\b)",
+      "in": "^plugins/available/ports\\.plugin\\.bash$"
+    }
+  ]
+}

@@ -23,7 +23,6 @@ import { join, resolve } from "node:path";
 
 import { checkOutput, corpusRepos, invokedAs, readArgv, selectRepos } from "./entry.mjs";
 import { semanticCell } from "./cells.mjs";
-import { namesakeCompanions } from "../plugins/anatomiya/lib/companions.mjs";
 import { collect, frameworksIn } from "../plugins/anatomiya/lib/corpus.mjs";
 import {
   isProducer,
@@ -31,12 +30,14 @@ import {
   layoutIndexes,
   majorityDir,
   mirroredTests,
+  namesakeCount,
   printedExtensions,
   MODULE_EXTS,
   runnerOf,
   tally,
 } from "../plugins/anatomiya/lib/layout.mjs";
-import { isTestFile } from "../plugins/anatomiya/lib/test-shape.mjs";
+import { isTestFile, isTestTree } from "../plugins/anatomiya/lib/test-shape.mjs";
+import { familyOf } from "../plugins/anatomiya/lib/langs.mjs";
 import { parseAll } from "../plugins/anatomiya/lib/parse.mjs";
 import { SEMANTIC_DIMENSIONS } from "../plugins/anatomiya/lib/dimensions-semantic.mjs";
 import { baseOf, byCode, dirOf, extOf, stemOf } from "../plugins/anatomiya/lib/paths.mjs";
@@ -54,6 +55,7 @@ import {
   spokenCounts,
   TESTS_GROUPS,
   TRUNCATED_LAYOUT,
+  unreadClause,
 } from "../plugins/anatomiya/lib/render-layout.mjs";
 import { writeFacts } from "../plugins/anatomiya/lib/facts.mjs";
 import { rendersAsDirective, statedSide } from "../plugins/anatomiya/lib/slot.mjs";
@@ -119,12 +121,12 @@ function testGroupsOf(own, dir) {
 /**
  * One root, recounted from the corpus under the path the section printed.
  *
- * `byStem` is the whole corpus's index, built the way `layoutIndexes` builds
- * it. Rebuilding it from the test files alone would ask a narrower question
- * than the scan asks, with no learned spelling and no ownership, and the
- * recount would then measure the disagreement rather than the counts.
+ * `indexes` is the whole corpus's, as `layoutIndexes` builds them. Rebuilding
+ * them from the test files alone would ask a narrower question than the scan
+ * asks, with no learned spelling and no ownership, and the recount would then
+ * measure the disagreement rather than the counts.
  */
-function recountRoot(path, corpus, testFiles, byStem) {
+function recountRoot(path, corpus, indexes) {
   const own = filesUnder(path, corpus);
   const dir = path.endsWith(LEVEL_SUFFIX) ? path.slice(0, -LEVEL_SUFFIX.length) : path === "." ? "" : path;
   const tests = own.filter(isTest);
@@ -138,6 +140,8 @@ function recountRoot(path, corpus, testFiles, byStem) {
   const producers = producersOf(producerExt);
   const others = producersOf(otherExt);
   const stories = own.filter((f) => isStoryFile(f.rel));
+  const companions = namesakeCount(producers, indexes, dir);
+  const otherCompanions = namesakeCount(others, indexes, dir);
 
   const jsxByExt = new Map(tally(jsxFiles.map((f) => extOf(f.rel))));
   const out = {
@@ -151,14 +155,8 @@ function recountRoot(path, corpus, testFiles, byStem) {
     jsxExt: exts.find(([ext, count]) => (jsxByExt.get(ext) ?? 0) * 2 >= count)?.[0] ?? null,
     tests: testGroupsOf(own, dir),
     testRoot: tests.length * 2 > own.length,
-    companions:
-      producers.length > 0 && testFiles.length > 0
-        ? { ...namesakeCompanions(producers, testFiles, dir, byStem), ext: producerExt }
-        : null,
-    otherCompanions:
-      others.length > 0 && testFiles.length > 0
-        ? { ...namesakeCompanions(others, testFiles, dir, byStem), ext: otherExt }
-        : null,
+    companions: companions && { ...companions, ext: producerExt },
+    otherCompanions: otherCompanions && { ...otherCompanions, ext: otherExt },
     helpers: null,
   };
   if (stories.length > 0) out.stories = stories.length;
@@ -195,6 +193,23 @@ function recountTests(corpus) {
       return { runner, root, files: group.length, under };
     })
     .sort((a, b) => b.files - a.files || byCode(a.root ?? "", b.root ?? "") || byCode(a.runner, b.runner));
+}
+
+/** The biggest directory named for tests, with a group of the line in it, where under a quarter of the source files count as one. */
+function recountUnread(corpus, groups) {
+  const dirs = new Set();
+  for (const f of corpus.filter((f) => f.lang !== null)) {
+    const segments = f.rel.split("/").slice(0, -1);
+    const at = segments.findIndex((s) => s === "regress" || isTestTree(s, familyOf(f.lang)));
+    if (at !== -1) dirs.add(segments.slice(0, at + 1).join("/"));
+  }
+  return [...dirs]
+    .map((dir) => {
+      const held = corpus.filter((f) => f.lang !== null && f.rel.startsWith(`${dir}/`));
+      return { dir, tests: held.filter(isTest).length, of: held.length };
+    })
+    .filter((d) => d.tests * 4 < d.of && groups.some((g) => `${g.root}/`.startsWith(`${d.dir}/`)))
+    .sort((a, b) => b.of - a.of || byCode(a.dir, b.dir))[0];
 }
 
 // --- reading the rendered section ------------------------------------------
@@ -313,9 +328,9 @@ function checkSection(section, corpus, root, recordRoots) {
   // The same indexes the scan hands its roots, over the same corpus: the
   // sources are what decide ownership and what a second spelling is learned
   // from, and an index built from the test files alone answers a narrower question.
-  const { testFiles, byStem } = layoutIndexes(corpus, mirrored);
+  const indexes = layoutIndexes(corpus, mirrored);
   // The tests line is the last bullet of a repository that has tests. A root named `tests` prints `- tests/: `.
-  const testsLine = testFiles.length > 0 && bullets.at(-1)?.startsWith("- tests: ") ? bullets.at(-1) : undefined;
+  const testsLine = indexes.testFiles.length > 0 && bullets.at(-1)?.startsWith("- tests: ") ? bullets.at(-1) : undefined;
   const rootLines = bullets.slice(0, testsLine ? -1 : undefined).filter((l) => !l.startsWith("- and "));
   if (rootLines.length === 0) fail(`${HEADING} printed no root line`);
 
@@ -326,7 +341,7 @@ function checkSection(section, corpus, root, recordRoots) {
     if (parsed === null) fail(`root line has no path label: ${line}`);
     const path = pathOf(parsed.label);
     checkPathOnDisk(path, root);
-    const counted = recountRoot(path, corpus, testFiles, byStem);
+    const counted = recountRoot(path, corpus, indexes);
     printedFiles += counted.files;
 
     const clauses = [...parsed.clauses];
@@ -413,14 +428,14 @@ function checkSection(section, corpus, root, recordRoots) {
     );
   }
 
-  checkTestsLine(testsLine, corpus, recordRoots, testFiles, byStem);
+  checkTestsLine(testsLine, corpus, recordRoots, indexes);
 
   const principles = section.filter((l) => l !== "" && !l.startsWith("- ") && l !== HEADING).length;
   return { roots: rootLines.length, folded, principles, truncated: false };
 }
 
 /** The tests line's groups, against a recount over the whole corpus. */
-function checkTestsLine(line, corpus, recordRoots, testFiles, byStem) {
+function checkTestsLine(line, corpus, recordRoots, indexes) {
   const recount = recountTests(corpus);
   if (!line) {
     if (recount.length > 0) fail(`the tests line is missing and ${recount.length} runner group(s) were counted`);
@@ -440,11 +455,17 @@ function checkTestsLine(line, corpus, recordRoots, testFiles, byStem) {
     const clause = clauses.shift();
     if (clause !== expected) fail(`tests line tail: printed "${clause}", recount "${expected}"`);
   }
+  const unread = recountUnread(corpus, recount);
+  if (unread) {
+    const expected = unreadClause(unread);
+    const clause = clauses.shift();
+    if (clause !== expected) fail(`tests line unread clause: printed "${clause}", recount "${expected}"`);
+  }
   // The trailing namesake clause names no directory. Which root it speaks for
   // is the first one holding a namesake count, and that root may have lost its
   // own line to the budget, so the path comes from the record and the numbers
   // are recounted here like every other.
-  const top = topNamesakeRoot(recordRoots, corpus, testFiles, byStem);
+  const top = topNamesakeRoot(recordRoots, corpus, indexes);
   if (top) {
     const [first, also] = spokenCounts(top);
     if (first) {
@@ -462,9 +483,9 @@ function checkTestsLine(line, corpus, recordRoots, testFiles, byStem) {
 }
 
 /** The first root with a namesake count, recounted under the record's paths. */
-function topNamesakeRoot(recordRoots, corpus, testFiles, byStem) {
+function topNamesakeRoot(recordRoots, corpus, indexes) {
   for (const path of recordRoots) {
-    const counted = recountRoot(path, corpus, testFiles, byStem);
+    const counted = recountRoot(path, corpus, indexes);
     if (!counted.testRoot && counted.companions && counted.exts.length > 0) return { ...counted, path };
   }
   return null;

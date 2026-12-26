@@ -4,7 +4,7 @@ import { parseSync } from "oxc-parser";
 
 import { CAPABILITY_DIMENSIONS } from "../plugins/anatomiya/lib/dimensions-capability.mjs";
 import { stemWords } from "../plugins/anatomiya/lib/stems.mjs";
-import { ALL_DIMENSIONS } from "../plugins/anatomiya/lib/dimensions.mjs";
+import { adoptedCapabilities, ALL_DIMENSIONS } from "../plugins/anatomiya/lib/dimensions.mjs";
 import { dimensionsFor } from "../plugins/anatomiya/lib/walk.mjs";
 import { capabilitiesIn } from "../plugins/anatomiya/lib/corpus.mjs";
 import { hitsOf } from "./hits.mjs";
@@ -270,6 +270,15 @@ test("an import whose stem merely mentions the vocabulary is not the wrapper", (
   assert.deepEqual(n, { candidates: 1, conforming: 0 });
 });
 
+test("the network row asks nothing of a test file, nor of a file under a test tree", () => {
+  // excalidraw's `tests/helpers/api.ts` builds drawing elements, and 3,000 calls on it read as calls to the network.
+  const src = `import { API } from "./helpers/api"; API.createElement({}); await fetch("/x");`;
+  for (const rel of ["packages/draw/tests/arrow.test.tsx", "packages/draw/tests/fixtures.ts", "src/menu.test.js", "src/__tests__/menu.js"]) {
+    assert.deepEqual(counts("route_network", src, { rel }), { candidates: 0, conforming: 0 }, rel);
+  }
+  assert.deepEqual(counts("route_network", src, { rel: "packages/draw/menu.ts" }), { candidates: 2, conforming: 1 });
+});
+
 test("stemWords keeps an acronym whole", () => {
   // `HTTPClient` split letter by letter into h,t,t,p,client, so neither
   // src/lib/HTTPClient.ts nor src/API.ts was the implementing module and an
@@ -297,4 +306,15 @@ test("an acronym-named client is the implementing module and its import the wrap
     await v3Api.get("/w");
   `);
   assert.deepEqual(r, { candidates: 4, conforming: 4 });
+});
+
+const routed = ALL_DIMENSIONS.find((d) => d.capability);
+const routedFiles = (n, conforming) => new Map(Array.from({ length: n }, (_, i) => [`${conforming}${i}.ts`, { ok: true, hits: { [routed.key]: [{ conforming }] } }]));
+test("files that only bypass the repository's own client adopt no capability", () => {
+  assert.deepEqual([...adoptedCapabilities(routedFiles(12, false))], []);
+});
+
+test("a capability is adopted from three files that route through it, not two", () => {
+  assert.deepEqual([...adoptedCapabilities(routedFiles(2, true))], []);
+  assert.deepEqual([...adoptedCapabilities(routedFiles(3, true))], [routed.capability]);
 });

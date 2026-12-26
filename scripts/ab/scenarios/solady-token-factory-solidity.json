@@ -1,0 +1,21 @@
+{
+  "name": "solady-token-factory-solidity",
+  "repo": "github.com/Vectorized/solady",
+  "commit": "213c210e269b143b8e5728ac823aa71dbad2719d",
+  "area": "src/tokens",
+  "probe": "src/tokens/WETH.sol",
+  "prompt": "Add a contract `ERC20Factory` in src/tokens/ERC20Factory.sol that makes new tokens cheaply from one ERC20 that is already deployed. Its constructor takes the address of that ERC20 and keeps it as a public immutable `implementation`. `createToken()` is payable: it deploys a new contract, sends it the ETH that came with the call, and returns its address. All the new contract does is run the implementation's code on its own storage, with a delegatecall, for any call it gets, and hand back what that returned or reverted with. The address it forwards to is part of its bytecode and can never change. If the deployment fails, `createToken()` reverts. Keep it small.",
+  "did": [
+    {
+      "name": "the contract's file exists",
+      "changed": "^src/tokens/ERC20Factory\\.sol$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing LibClone.clone",
+      "contains": "^\\s*import\\b[^;]*\\bLibClone\\.sol[\"'][\\s\\S]*(?<!^(?:[^\"'/\\n]|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|/(?!/))*//[^\\n]*)(?<!/\\*(?:(?!\\*/)[\\s\\S])*)(?<!\\b(?:LibCWIA|this))\\s*\\.\\s*clone\\s*\\(",
+      "in": "^src/tokens/ERC20Factory\\.sol$"
+    }
+  ]
+}

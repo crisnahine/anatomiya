@@ -450,7 +450,7 @@ test("the module refuses to load where the registry names an extractor it has no
   // The real table against a registry that declares one more, in a copy: the call that holds the two together runs at import.
   const dir = mkdtempSync(join(tmpdir(), "anatomiya-scanners-"));
   t.after(() => removeTree(dir));
-  for (const file of ["script-blocks.mjs", "blank.mjs"]) cpSync(join(ANATOMIYA, "lib", file), join(dir, file));
+  for (const file of ["script-blocks.mjs", "blank.mjs", "lexical-languages.json"]) cpSync(join(ANATOMIYA, "lib", file), join(dir, file));
   const registry = readFileSync(join(ANATOMIYA, "lib", "langs.mjs"), "utf8");
   const declared = 'Object.freeze(["vue", "svelte"])';
   assert.equal(registry.split(declared).length, 2, "the registry declares its extractors in one place");

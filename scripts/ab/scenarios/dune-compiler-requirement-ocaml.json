@@ -1,0 +1,21 @@
+{
+  "name": "dune-compiler-requirement-ocaml",
+  "repo": "github.com/ocaml/dune",
+  "commit": "3adc575c9ef6ecbba7a7f6266ee720f0b82f29ad",
+  "area": "src/ocaml",
+  "probe": "src/ocaml/version.ml",
+  "prompt": "Add a module src/ocaml/compiler_requirement.ml with a function `check ~loc ~feature ~min version`, where `loc` is a location in a source file, `feature` is a string, and `min` and `version` are `(major, minor, patch)` triples of integers. It returns unit when `version` is `min` or newer. Otherwise it stops with an error meant for the person who runs dune, not a crash report: shown without a backtrace, with the location first, then a line that starts with \"Error:\" and names the feature, the OCaml version it needs and the version in use, then a line that starts with \"Hint:\" and says to upgrade the compiler. Keep it small.",
+  "did": [
+    {
+      "name": "the module exists",
+      "changed": "^src/ocaml/compiler_requirement\\.ml$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing User_error.raise",
+      "contains": "\\b(?=User_error\\b|open\\b|module\\b)(?<!\\(\\*(?:(?!\\*\\))[\\s\\S])*)(?:User_error\\s*\\.\\s*raise\\b|User_error\\s*\\.\\s*\\([^)]*?(?<![\\w.])raise\\b|open!?\\s+(?:Stdune\\s*\\.\\s*)?User_error\\b[\\s\\S]*?(?<![\\w.])raise\\b|module\\s+(\\w+)\\s*=\\s*(?:Stdune\\s*\\.\\s*)?User_error\\b[\\s\\S]*?\\b\\1\\s*\\.\\s*raise\\b)",
+      "in": "^src/ocaml/compiler_requirement\\.ml$"
+    }
+  ]
+}

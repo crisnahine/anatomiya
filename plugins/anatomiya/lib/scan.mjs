@@ -12,13 +12,14 @@ import { askedScope, authorsRequired, gateAreas, reduceArea } from "./reduce.mjs
 import { cochangeRecord, startCochange } from "./cochange-walk.mjs";
 import { applyPairings } from "./pairing.mjs";
 import { authorsByFile, isPerson, repoAuthorCount } from "./authors.mjs";
-import { resolve as resolveBaseline, measure as measureBaseline } from "./baseline.mjs";
+import { resolve as resolveBaseline, measure as measureBaseline, unlistedAtPin } from "./baseline.mjs";
+import { ASKED_LANGS } from "./registry.mjs";
 import { roster } from "./layout-scan.mjs";
 import { tally } from "./layout.mjs";
 import { extOf, extOrName } from "./paths.mjs";
 import { MANIFESTS, ownPackages } from "./own-packages.mjs";
 import { isLink, readHead } from "./contained.mjs";
-import { commonImports, mostImported } from "./siblings.mjs";
+import { commonImports, mostCalled, mostImported } from "./siblings.mjs";
 import { buildIndex } from "./code-index.mjs";
 import { readIndex } from "./index-home.mjs";
 
@@ -77,7 +78,7 @@ async function scanning(cwd, { guards = null, runChecker = runSemantic, resolveS
   const scannedAt = new Date().toISOString();
   const root = await gitRoot(cwd);
 
-  const { files, others, uncounted, truncated: corpusTruncated, dropped } = await collect(root);
+  const { files, others, uncounted, submodules, truncated: corpusTruncated, dropped } = await collect(root);
   // An empty corpus with source on disk is a repository whose first commit has
   // not landed, not a repository with nothing in it. Which of the two it is
   // changes what every line below means, so it is asked before anything else.
@@ -123,7 +124,7 @@ async function scanning(cwd, { guards = null, runChecker = runSemantic, resolveS
 
   // The baseline's git reads need nothing the parse makes, and the parse needs
   // only the files and the frameworks, so neither waits on the other.
-  const stateRun = resolveState(root);
+  const stateRun = resolveState(root, { asked: ASKED_LANGS });
   stateRun.catch(() => {});
 
   const corpusRels = new Set(files.map((f) => f.rel));
@@ -259,8 +260,8 @@ async function scanning(cwd, { guards = null, runChecker = runSemantic, resolveS
     folded.push({ area, areaParsed, dims, measuredArea });
   }
 
-  // Over the files a claim is counted in: an area dropped above is one the map
-  // says nothing was counted in, so its bundles may not close every other
+  // Over the files a claim is counted in: an area dropped above is one
+  // nothing was counted in, so its bundles may not close every other
   // area's type-checked rows either. When no folded file was checked, the files
   // in no area stand in, so root code below the floor is still measured whether
   // the areas beside it were folded or held.
@@ -298,10 +299,21 @@ async function scanning(cwd, { guards = null, runChecker = runSemantic, resolveS
   // measured on are the languages that were read, which a run that read
   // everything counts the same way, so the priors every other area borrows do
   // not move with the machine the scan ran on.
+  //
+  // Asked of every area and not only the folded ones: what is taken from an
+  // area and what it calls elsewhere are read in every language, a language no
+  // row is scored for among them, and either is worth a file of its own.
   const out = [];
-  for (const entry of described) {
-    const { area, areaParsed, measuredArea } = entry;
+  const entryOf = new Map(described.map((entry) => [entry.area.id, entry]));
+  for (const area of areas) {
     if (heldIds.has(area.id)) continue;
+    const entry = entryOf.get(area.id);
+    // Over every record in the repository, not this area's: the question is
+    // who else reaches in here, and where what is called here is defined.
+    const rels = new Set(area.files.map((f) => f.rel));
+    const reused = mostImported(rels, head.records, corpusRels, own);
+    const called = mostCalled(rels, head.records, corpusRels, own);
+    if (!entry && reused.length === 0 && called.length === 0) continue;
     // A language with no static import surface is not asked what its files
     // import: an empty roster there would read as a measured "imports
     // nothing". Ruby names its dependencies in a Gemfile and reaches them
@@ -311,14 +323,14 @@ async function scanning(cwd, { guards = null, runChecker = runSemantic, resolveS
     const hasImports = area.langs.some((l) => langHas(l, "importGraph"));
 
     const languages = { extsByLang: extsByLang(area.files), filesByLang: Object.fromEntries(tally(area.files.map((f) => f.lang))) };
-    const gated = gatedOf(entry);
+    const gated = entry ? gatedOf(entry) : [];
 
     out.push({
       id: area.id,
       path: area.path,
       globs: area.globs,
       fileCount: area.fileCount,
-      baseline: measuredArea.population,
+      baseline: measured.get(area.id).population,
       // The same counts a root line carries, over this area's own files.
       kinds: kinds(area),
       // For the renderer alone, which says where an area holds files a claim's
@@ -328,10 +340,9 @@ async function scanning(cwd, { guards = null, runChecker = runSemantic, resolveS
       // What a new file in here would import, and what to check for before
       // writing one. Read at HEAD like the roster: both are counts, and neither
       // is a claim anything is gated against.
-      imports: hasImports ? commonImports(areaParsed) : null,
-      // Over every record in the repository, not this area's: the question is
-      // who else reaches in here.
-      reused: mostImported(new Set(area.files.map((f) => f.rel)), head.records, corpusRels, own),
+      imports: hasImports ? commonImports(area.files.map((f) => head.records.get(f.rel)).filter(Boolean)) : null,
+      reused,
+      called,
       dimensions: gated.map((d) => ({ ...d, scope: askedScope(languages, d) })),
     });
   }
@@ -349,6 +360,8 @@ async function scanning(cwd, { guards = null, runChecker = runSemantic, resolveS
     },
     reaches: (rel) => globsReach(areaFor(rel).globs, rel),
   });
+
+  const unlisted = await unlistedAtPin(root, state, areas, buildVersion());
 
   // Off the corpus and not off what parsed, so the count holds on a busy machine.
   const scriptOnly = tally(files.filter((f) => embeddedIn(f.lang)).map((f) => extOf(f.rel)));
@@ -381,8 +394,9 @@ async function scanning(cwd, { guards = null, runChecker = runSemantic, resolveS
       // roster prints a root's top two and folds the rest away, so the row
       // naming an unread language cannot be counted back off it.
       otherExts: tally(others.map((o) => extOf(o.rel))),
-      // Absent where there is none, so a repository with no component keeps its record.
+      // Absent where there is none, so a repository with no component, or no submodule, keeps its record.
       ...(scriptOnly.length > 0 ? { scriptOnly } : {}),
+      ...(submodules.length > 0 ? { submodules } : {}),
     },
     authors: { files: authors.size, error: authorsError, repo: repoAuthors, shallow },
     parse: {
@@ -423,6 +437,8 @@ async function scanning(cwd, { guards = null, runChecker = runSemantic, resolveS
       baseRefReason: state.baseRefReason,
       drift: state.drift ? state.drift.total : null,
       unreadable: state.unreadable,
+      // Only where there are any: files of the pinned commit that the version which took the pin did not read.
+      ...(unlisted > 0 ? { unlisted } : {}),
     },
     // A truncated corpus suppresses every directive: counting over an
     // arbitrary subset and rendering it like a complete scan is worse than

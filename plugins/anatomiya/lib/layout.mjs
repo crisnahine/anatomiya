@@ -11,10 +11,10 @@
  */
 
 import { namesakeCompanions, namesakeIndex } from "./companions.mjs";
-import { familyOf, isComponent, language, placeTestsOf } from "./langs.mjs";
+import { familyOf, isComponent, language, placeTestsOf, readAsText } from "./langs.mjs";
 import { baseOf, dirOf, extOf, stemOf, withoutExtension, byCode } from "./paths.mjs";
 import { PRECEDENT_FLOOR } from "./principles.mjs";
-import { FAMILY_TEST_NAMES, isTestFile, TEST_DIRS, TEST_ROOTS, UNNAMED_RUNNER, underTestTree } from "./test-shape.mjs";
+import { answersFor, FAMILY_TEST_NAMES, isBuildFile, isTestFile, isTestTree, NAMED_BY_NO_TEST, TEST_DIRS, TEST_ROOTS, testsUnmatched, UNNAMED_RUNNER, underTestTree } from "./test-shape.mjs";
 
 /**
  * The floor rises with the corpus, so a directory earns a line by holding a
@@ -119,8 +119,8 @@ const answersATest = (f, mirrored) =>
 
 /**
  * A file a test could be written for: source this tool reads that holds
- * something, and is not a test, a story, a declaration file, a file a runner
- * loads for its own use, or anything under a test tree of its family.
+ * something a test could name, and is not a test, a story, a declaration file,
+ * a file a runner loads for its own use, or anything under a test tree of its family.
  *
  * A runner's own file is one by the parse, which names its runner. What sits
  * under a test tree is what the tests run on, whatever root it is counted in:
@@ -136,7 +136,7 @@ const answersATest = (f, mirrored) =>
  * `scripts/measure-layout.mjs`, so the three cannot differ on it.
  */
 export const isProducer = (f, mirrored = null) =>
-  answersATest(f, mirrored) && !extOf(f.rel).startsWith(".d.") && !underTestTree(dirOf(f.rel), familyOf(f.lang));
+  answersATest(f, mirrored) && !NAMED_BY_NO_TEST.has(f.lang) && !isBuildFile(f.rel) && !extOf(f.rel).startsWith(".d.") && !underTestTree(dirOf(f.rel), familyOf(f.lang));
 
 /**
  * The extensions a root's line prints with their counts, and the ones its
@@ -378,6 +378,38 @@ export function testsLine(files, mirrored = null) {
     .sort((a, b) => b.files - a.files || byCode(a.root ?? "", b.root ?? "") || byCode(a.runner, b.runner));
 }
 
+// Under it a test directory is one this tool cannot read: its tests are driven by a makefile, or by a program of the repository's own.
+const RECOGNISED_SHARE = 0.25;
+// PostgreSQL and tmux keep their tests under a word no other family uses.
+const REGRESSION_DIR = "regress";
+
+/**
+ * The biggest test directory a group of the tests line sits in where under a
+ * quarter of the source files were recognised as tests, or null.
+ *
+ * The group names the few it knows, and `1 test file under regress` passed for
+ * the whole of a directory holding 416 shell scripts its makefile runs. Asked
+ * of a directory named for tests alone, since one that keeps specs beside the
+ * source has as many files that are none.
+ */
+export function unreadTestDir(files, groups, mirrored = null) {
+  const found = new Map();
+  for (const f of files) {
+    if (f.lang === null) continue;
+    const segments = dirOf(f.rel).split("/");
+    const at = segments.findIndex((segment) => segment === REGRESSION_DIR || isTestTree(segment, familyOf(f.lang)));
+    if (at === -1) continue;
+    const dir = segments.slice(0, at + 1).join("/");
+    const held = found.get(dir) ?? { dir, tests: 0, of: 0 };
+    held.of += 1;
+    if (isTestFile(f, mirrored)) held.tests += 1;
+    found.set(dir, held);
+  }
+  const named = (dir) => groups.some((g) => g.root === dir || g.root?.startsWith(`${dir}/`));
+  const unread = [...found.values()].filter((d) => d.tests < RECOGNISED_SHARE * d.of && named(d.dir));
+  return unread.sort((a, b) => b.of - a.of || byCode(a.dir, b.dir))[0] ?? null;
+}
+
 // The modules a JSX file could have inlined instead. JSX extensions are absent
 // on purpose: a component beside a component is not the question.
 export const MODULE_EXTS = new Set([".ts", ".js", ".mjs", ".cjs", ".mts", ".cts"]);
@@ -451,14 +483,14 @@ const helperFacet = (own, jsxFiles, mirrored) => {
 };
 
 /**
- * The three indexes a root's record is counted against, walked once over the
+ * The indexes a root's record is counted against, walked once over the
  * whole corpus.
  *
- * One object rather than three arguments, because they are one answer: the
+ * One object rather than an argument each, because they are one answer: the
  * mirror decides which files are tests, the test files are what a namesake is
- * looked for among, and the stem map is that list keyed. A root holding two of
- * the three built from different populations counts one root against another
- * repository.
+ * looked for among, the stem map is that list keyed, and the matched families
+ * and the names are what it was seen to answer. A root holding two of them
+ * built from different populations counts one root against another repository.
  */
 export function layoutIndexes(files, mirrored = mirroredTests(files)) {
   const testFiles = files.filter((f) => isTestFile(f, mirrored));
@@ -472,7 +504,74 @@ export function layoutIndexes(files, mirrored = mirroredTests(files)) {
   // retires the spec outright: the real file elsewhere in the tree then reads
   // untested and the roster loses the place along with the count.
   const sources = files.filter((f) => answersATest(f, mirrored));
-  return { testFiles, mirrored, byStem: namesakeIndex(testFiles, sources) };
+  const byStem = namesakeIndex(testFiles, sources);
+  // The tests of each language, tallied once: every root and area asks how many there are.
+  const perLang = new Map(tally(testFiles.map((f) => f.lang)));
+  return { testFiles, mirrored, byStem, perLang, matched: matchedFamilies(files, testFiles, mirrored, byStem), named: namedByTests(byStem) };
+}
+
+
+/** The families this repository's tests are seen to answer by name, each of its files asked in its own directory. */
+function matchedFamilies(files, testFiles, mirrored, byStem) {
+  const matched = new Set();
+  const answered = new Map();
+  for (const f of testFiles.length === 0 ? [] : files) {
+    if (!isProducer(f, mirrored)) continue;
+    const family = familyOf(f.lang);
+    if (matched.has(family)) continue;
+    if (namesakeCompanions([f], testFiles, dirOf(f.rel), byStem).with === 0) continue;
+    for (const one of answersFor(family)) {
+      answered.set(one, (answered.get(one) ?? 0) + 1);
+      if (answered.get(one) >= PRECEDENT_FLOOR) matched.add(one);
+    }
+  }
+  return matched;
+}
+
+// A name without what each side writes its own way: `Mojo/Asset.pm` is tested by `mojo/asset.t`, `phx.new.ex` by `phx_new_test.exs`.
+const spokenName = (family, stem) => `${family}\u0000${stem.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase()}`;
+
+// Where the name of a test read as text is kept for a parsed file to ask: `test/cart.bats` can be about `lib/cart.js`.
+const FROM_TEXT = "";
+
+/** Every name a test covers, for each family it can answer, and under `FROM_TEXT` where the test is read as text. */
+function namedByTests(byStem) {
+  const named = new Set();
+  for (const [stem, tests] of byStem) {
+    for (const lang of new Set(tests.map((t) => language(t.rel)))) {
+      for (const family of [...answersFor(familyOf(lang)), ...(readAsText(lang) ? [FROM_TEXT] : [])]) named.add(spokenName(family, stem));
+    }
+  }
+  return named;
+}
+
+/**
+ * How many of a directory's files of one extension have a namesake test, or null where the number would say what this
+ * tool failed to match and not what the repository tests. Asked by `scripts/measure-layout.mjs` too.
+ *
+ * A session told `0 of 40` writes no test, so a low count needs more behind it than matches that were not found. A
+ * language read as text has no layout here to be sure of: its count prints where most of the files have a test, or
+ * where the repository's tests are seen to answer that language by name. Even then a zero is dropped where a test
+ * carries the name of one of the files, and only its place or its spelling was refused, and so is a parsed language's
+ * where that test is read as text. And no count is taken where more tests are written in another language that can be
+ * about these files, as Spock's Groovy is about Java and Hardhat's JavaScript about Solidity, nor a zero where one
+ * is: that test may be the one nobody matched.
+ */
+export function namesakeCount(files, { testFiles, perLang, byStem, matched, named }, dir) {
+  if (files.length === 0 || testFiles.length === 0) return null;
+  const text = readAsText(files[0].lang);
+  const family = familyOf(files[0].lang);
+  const testsIn = (asked) => [...perLang].reduce((n, [lang, tests]) => n + (asked(lang) ? tests : 0), 0);
+  const foreign = testsIn((lang) => testsUnmatched(lang, family));
+  if (foreign > testsIn((lang) => answersFor(familyOf(lang)).includes(family))) return null;
+  const count = namesakeCompanions(files, testFiles, dir, byStem);
+  const carried = (key) => files.some((f) => named.has(spokenName(key, stemOf(f.rel))));
+  const fromText = !text && count.with === 0 && carried(FROM_TEXT);
+  if (!text && (count.with > 0 || (foreign === 0 && !fromText))) return count;
+  const known = matched.has(family) && (count.with > 0 || !(fromText || carried(family)));
+  if (known || count.with * 2 >= count.of) return count;
+  // What holds its own tests was read and not matched, so it is said whatever the rest would be.
+  return count.inline > 0 ? { with: 0, of: 0, root: null, inline: count.inline } : null;
 }
 
 /**
@@ -484,7 +583,8 @@ export function layoutIndexes(files, mirrored = mirroredTests(files)) {
  * source file is not asked whether its files have tests, and neither is one
  * inside a test tree, whose files that are not tests are what the tests run on.
  */
-export function rootFacts(root, { testFiles, mirrored, byStem }) {
+export function rootFacts(root, indexes) {
+  const { mirrored } = indexes;
   const dir = root.dir ?? (root.path === "." ? "" : root.path);
   const own = root.files;
   const tests = own.filter((f) => isTestFile(f, mirrored));
@@ -520,13 +620,11 @@ export function rootFacts(root, { testFiles, mirrored, byStem }) {
     testRoot: tests.length * 2 > own.length,
   };
   if (stories.length > 0) record.stories = stories.length;
-  if (producers.length > 0 && testFiles.length > 0) {
-    // The extension the count is over, which is not always the root's first.
-    record.companions = { ...namesakeCompanions(producers, testFiles, dir, byStem), ext: producerExt };
-  }
-  if (others.length > 0 && testFiles.length > 0) {
-    record.otherCompanions = { ...namesakeCompanions(others, testFiles, dir, byStem), ext: otherExt };
-  }
+  const companions = namesakeCount(producers, indexes, dir);
+  const otherCompanions = namesakeCount(others, indexes, dir);
+  // The extension the count is over, which is not always the root's first.
+  if (companions !== null) record.companions = { ...companions, ext: producerExt };
+  if (otherCompanions !== null) record.otherCompanions = { ...otherCompanions, ext: otherExt };
   const helpers = helperFacet(own, jsxFiles, mirrored);
   if (helpers !== null) record.helpers = helpers;
   return record;
@@ -545,11 +643,14 @@ export function layoutFacts(
   { minFiles = minRootFiles(files.length), budget = ROOT_BUDGET, indexes = layoutIndexes(files) } = {}
 ) {
   const { roots, more } = layoutRoots(files, { minFiles, budget });
+  const tests = testsLine(files, indexes.mirrored);
+  const unread = unreadTestDir(files, tests, indexes.mirrored);
   return {
     size: files.length,
     minFiles,
     roots: roots.map((root) => rootFacts(root, indexes)),
     more,
-    tests: testsLine(files, indexes.mirrored),
+    tests,
+    ...(unread === null ? {} : { unreadTests: unread }),
   };
 }

@@ -1,0 +1,32 @@
+{
+  "name": "spock-optional-libraries-java",
+  "repo": "github.com/spockframework/spock",
+  "commit": "16fda0ec990aded53f8462ad17f657af496183f3",
+  "area": "spock-core/src/main/java/spock/util",
+  "probe": "spock-core/src/main/java/spock/util/environment/Jvm.java",
+  "prompt": "Add a class `OptionalLibraries` in spock-core/src/main/java/spock/util/environment/OptionalLibraries.java with a private constructor and two public static methods, `isKotlinPresent()` and `isCoroutinesPresent()`. They return whether `kotlin.Unit` and `kotlinx.coroutines.BuildersKt` can be loaded at run time. Keep it small.",
+  "did": [
+    {
+      "name": "the file exists",
+      "changed": "^spock-core/src/main/java/spock/util/environment/OptionalLibraries\\.java$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing ReflectionUtil",
+      "contains": "\\bReflectionUtil\\s*\\.\\s*(?:isClassAvailable|loadClassIfAvailable)\\s*\\(|\\bimport\\s+static\\s+org\\.spockframework\\.util\\.ReflectionUtil\\.(?:\\*|isClassAvailable|loadClassIfAvailable)\\s*;",
+      "in": "^spock-core/src/main/java/spock/util/environment/OptionalLibraries\\.java$"
+    },
+    {
+      "name": "it loads no class itself",
+      "lacks": "\\bClass\\s*\\.\\s*forName\\s*\\(|\\.\\s*loadClass\\s*\\(",
+      "in": "^spock-core/src/main/java/spock/util/environment/OptionalLibraries\\.java$"
+    },
+    {
+      "name": "its public functions carry a doc comment",
+      "claim": "public functions carry a doc comment",
+      "dimension": "public_doc_comment",
+      "in": "^spock-core/src/main/java/spock/util/environment/OptionalLibraries\\.java$"
+    }
+  ]
+}

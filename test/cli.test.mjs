@@ -123,7 +123,7 @@ test("a TypeScript and Python repository on that install has its TypeScript mapp
   const said = stdout.split("\n").find((line) => line.startsWith("8 files: tree-sitter reported no version: run node bin/anatomiya.mjs setup in "));
   assert.ok(said?.endsWith(basename(install)), stdout);
   // Counted once, on the line that says why: an engine that was not there is not a parse that failed.
-  assert.doesNotMatch(stdout, /could not be parsed|crashed the parser/, stdout);
+  assert.doesNotMatch(stdout, /could not be read|crashed the parser/, stdout);
   assert.match(stdout, /^engines: oxc \d[\d.]*$/m, "the engine that did not load is not listed as one that answered");
   const overview = readFileSync(join(repo, ".claude", "rules", "anatomiya-overview.md"), "utf8");
   // A file a repository commits and other people read holds no path on one person's disk.
@@ -134,7 +134,7 @@ test("a TypeScript and Python repository on that install has its TypeScript mapp
       assert.equal(readFileSync(join(repo, dir, name), "utf8").includes(basename(install)), false, `${dir}/${name} names this machine's install`);
     }
   }
-  assert.doesNotMatch(overview, /could not be parsed|crashed the parser/, overview);
+  assert.doesNotMatch(overview, /could not be read|crashed the parser/, overview);
   assert.match(overview, /^## Areas \(1\)$/m, overview);
   const [area, ...others] = rulesIn(repo).filter((name) => name !== "anatomiya-overview.md");
   assert.deepEqual(others, [], "the area this run could not read is not described");
@@ -163,7 +163,7 @@ test("a Python and Kotlin repository on that install has its Python read and its
   assert.equal(code, 0, stdout);
   assert.match(stdout, /^read no kotlin file at all, so none was counted/m, stdout);
   assert.match(stdout, /^8 files: the plugin's kotlin grammar did not load: reinstall /m, stdout);
-  assert.doesNotMatch(stdout, /could not be parsed|crashed the parser/, stdout);
+  assert.doesNotMatch(stdout, /could not be read|crashed the parser/, stdout);
   assert.match(stdout, /^engines: tree-sitter \d[\d.]*$/m, stdout);
   assert.doesNotMatch(stdout, /setup|ran and answered for none/, stdout);
   const overview = readFileSync(join(repo, ".claude", "rules", "anatomiya-overview.md"), "utf8");
@@ -322,7 +322,7 @@ test("the scan summary says how much of the layout it printed", (t) => {
   const repo = repoWithTwoRoots(t);
   const out = String(execFileSync(process.execPath, [join(ANATOMIYA, "bin", "anatomiya.mjs"), "scan", repo], { stdio: "pipe" }));
 
-  assert.match(out, /^layout: 2 roots, 0 folded, tests: none; roster lines: 0 areas with imports, 0 with reuse$/m, out);
+  assert.match(out, /^layout: 2 roots, 0 folded, tests: none; roster lines: 0 areas with imports, 0 with reuse, 0 with calls elsewhere$/m, out);
 });
 
 test("untracked source is reported rather than counted as a repository with nothing in it", (t) => {
@@ -1041,6 +1041,15 @@ test("doctor answers a line per engine and exits 0 whatever it found", () => {
   assert.match(out, /^typescript /m, out);
 });
 
+test("--version answers the version doctor opens with, and reads no repository", (t) => {
+  const { version } = JSON.parse(readFileSync(join(ANATOMIYA, "package.json"), "utf8"));
+  const outside = mkdtempSync(join(tmpdir(), "anatomiya-version-"));
+  t.after(() => removeTree(outside));
+
+  assert.equal(anatomiya(outside, "--version"), `anatomiya ${version}\n`);
+  assert.equal(cli("doctor").split("\n")[0], `anatomiya ${version}`);
+});
+
 test("doctor leads with the install where an installation has nothing in it", (t) => {
   // Claude Code installs a plugin's dependencies itself, from the lockfile
   // beside its manifest. Where that has not happened every node-hosted row is
@@ -1338,11 +1347,23 @@ test("a hook whose own module will not load still answers an object and exits 0,
   for (const module of ["hook-verbs.mjs", "refresh.mjs"]) rmSync(join(install, "lib", module));
   const dir = mkdtempSync(join(tmpdir(), "anatomiya-gone-hooks-"));
   t.after(() => removeTree(dir));
-  for (const [hook, event] of [["echo", "PostToolUse"], ["notice", "PreToolUse"], ["reuse", "Stop"], ["refresh", "SessionStart"]]) {
+  for (const [hook, event] of [["echo", "PostToolUse"], ["notice", "PreToolUse"], ["allow", "PreToolUse"], ["reuse", "Stop"], ["refresh", "SessionStart"]]) {
     const work = join(dir, hook);
     mkdirSync(work);
 
     assert.equal(fromRemovedCwd(work, [hook], JSON.stringify({ hook_event_name: event }), { bin: join(install, "bin", "anatomiya.mjs") }), "{}", hook);
+  }
+});
+
+test("a hook that breaks says why on stderr, and still answers an object and exits 0", (t) => {
+  // On exit 0 only Claude Code's debug log shows stderr, and nothing else told a broken install from one with nothing to say.
+  for (const [module, opening] of [["hook-verbs.mjs", "anatomiya echo: "], ["payload.mjs", "anatomiya: "]]) {
+    const install = installWithoutDependencies(t);
+    rmSync(join(install, "lib", module));
+    const r = spawnSync(process.execPath, [join(install, "bin", "anatomiya.mjs"), "echo"], { cwd: install, encoding: "utf8", input: JSON.stringify({ hook_event_name: "PostToolUse", cwd: install }) });
+    assert.deepEqual([r.status, r.stdout], [0, "{}"], module);
+    assert.ok(r.stderr.startsWith(opening) && r.stderr.includes(module), r.stderr);
+    assert.equal(r.stderr.trim().split("\n").length, 1, r.stderr);
   }
 });
 

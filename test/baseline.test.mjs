@@ -13,6 +13,7 @@ import {
   buildPin, loadPin, readPin, writePin, pinDelta, pinTarget, formatDelta,
   baselinePopulation, measure, resolve, PIN_PATH,
 } from "../plugins/anatomiya/lib/baseline.mjs";
+import { ASKED_LANGS } from "../plugins/anatomiya/lib/registry.mjs";
 import {
   showBlob, mergeBase, diffRange, shaReachable, resolveBaseRef, isSha,
 } from "../plugins/anatomiya/lib/git.mjs";
@@ -692,6 +693,29 @@ test("a file a generator wrote that the base added is no drift, whether its head
   assert.equal((await resolve(dir, { pin, baseRef: "main" })).drift.total, 1);
 });
 
+test("a file the base added under a built site or a copy of another project, or in another format, is no drift", async (t) => {
+  const files = Array.from({ length: 8 }, (_, i) => `src/app/a${i}.ts`);
+  let sha;
+  const dir = repo(t, (d, { write, commit, git }) => {
+    for (const [i, rel] of files.entries()) write(rel, `export const a${i} = ${i};\n`);
+    sha = commit("init");
+    write("src/app/api/index.html", "<html></html>\n");
+    write("src/app/api/doxygen.css", "a {}\n");
+    write("src/app/api/js/dynsections.js", "var a = 1;\n");
+    write("src/app/deps/lib/COPYING", "BSD\n");
+    write("src/app/deps/lib/lib.js", "var a = 1;\n");
+    // A shell session cram checks, under the extension Perl's tests have.
+    write("src/app/run.t", "  $ mytool\n  ok\n");
+    commit("main adds them");
+    // The branch deleted those two, so only the base's own listing can say it.
+    git("checkout", "-q", "-b", "work");
+    git("rm", "-rq", "src/app/api", "src/app/deps");
+    commit("work drops the first two");
+  });
+
+  assert.equal((await resolve(dir, { pin: buildPin([area("src/app", files)], { sha }), baseRef: "main" })).drift.total, 0);
+});
+
 test("a file the base added that git could not be asked for stops the drift, never reads as one nobody generated", async (t) => {
   const files = Array.from({ length: 8 }, (_, i) => `src/app/a${i}.ts`);
   let sha;
@@ -747,6 +771,32 @@ test("a file the map never counted is no drift, and a source file the base added
   const state = await resolve(dir, { pin, baseRef: "main" });
   assert.equal(state.drift.total, 2);
   assert.equal(state.drift.byArea.get("src"), 2);
+});
+
+test("a language no claim is asked of is on neither side of the drift, and one read as text that has claims is on both", async (t) => {
+  const scripts = Array.from({ length: 4 }, (_, i) => `src/f${i}.js`);
+  const lua = ["src/a.lua", "src/b.lua"];
+  const seeds = Array.from({ length: 20 }, (_, i) => `src/seeds/s${i}.sql`);
+  let sha;
+  const dir = repo(t, (d, { write, commit, git }) => {
+    for (const rel of scripts) write(rel, CONFORMING);
+    for (const rel of lua) write(rel, "local M = {}\nreturn M\n");
+    for (const rel of seeds) write(rel, "INSERT INTO a VALUES (1);\n");
+    sha = commit("init");
+    write(seeds[0], "INSERT INTO a VALUES (2);\n");
+    write("src/seeds/more.sql", "INSERT INTO a VALUES (3);\n");
+    git("rm", "-q", seeds[1]);
+    write(scripts[0], VIOLATING);
+    write(lua[0], "local M = { 1 }\nreturn M\n");
+    write("src/c.lua", "return 1\n");
+    commit("main moves on");
+    git("checkout", "-q", "-b", "work");
+  });
+  const driftOf = async (files) => (await resolve(dir, { pin: buildPin([area("src", files)], { sha }), baseRef: "main", asked: ASKED_LANGS })).drift;
+
+  const all = await driftOf([...scripts, ...lua, ...seeds]);
+  assert.deepEqual({ total: all.total, mapped: all.mapped }, { total: 3, mapped: 6 });
+  assert.equal((await driftOf(seeds)).mapped, 0, "a pin of nothing a claim is asked of");
 });
 
 test("what a file is to the drift is read from the pin's own range, not the shared commit's", async (t) => {
@@ -1177,6 +1227,29 @@ test("a pinned blob that never came back closes the area, whatever HEAD says of 
   );
 
   assert.equal(measured.get("aaaaaaaa").gate, "population-change");
+});
+
+test("a pinned file read as text closes the rows of its own language alone where it is gone, or was past the size cap and is not today", async (t) => {
+  let sha;
+  const dir = repo(t, (d, { write, commit }) => {
+    write("src/a.ts", CONFORMING);
+    write("src/seed.sql", "INSERT INTO a VALUES (1);\n");
+    sha = commit("init");
+  });
+  const pinned = [area("src", ["src/a.ts", "src/seed.sql"])];
+  writePin(dir, buildPin(pinned, { sha }));
+  const state = await resolve(dir, { baseRef: "main" });
+  // The pin's own copy of the seed file is past the cap, so it has no record, and today's differs from it.
+  writeFileSync(join(dir, "src/seed.sql"), "INSERT INTO a VALUES (2);\n");
+  const closedBy = async (head, areas = pinned) => {
+    const { gate, lost } = (await measureWith(dir, state, areas, new Map([rec("src/a.ts", true)]), new Map([rec("src/a.ts", true), ...head]))).get("aaaaaaaa");
+    return { gate, lost: [...lost] };
+  };
+
+  assert.deepEqual(await closedBy([rec("src/seed.sql", false)]), { gate: null, lost: [] }, "past the cap at both");
+  assert.deepEqual(await closedBy([rec("src/seed.sql", true)]), { gate: null, lost: ["sql"] }, "readable today");
+  assert.deepEqual(await closedBy([], [area("src", ["src/a.ts"])]), { gate: null, lost: ["sql"] }, "removed");
+  assert.deepEqual(await closedBy([], [area("src", ["src/seed.sql"])]), { gate: "population-change", lost: ["js"] }, "a parsed language's file removed");
 });
 
 test("a rejected file that was renamed is still found at HEAD under its new name", async (t) => {

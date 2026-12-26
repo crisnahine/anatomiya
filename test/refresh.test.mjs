@@ -1,6 +1,6 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import fs, { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,7 @@ import { answerWith, Unasked } from "../plugins/anatomiya/lib/git.mjs";
 import { loadTypeScript, runSemantic, verdictStamp } from "../plugins/anatomiya/lib/semantic.mjs";
 import { scan } from "../plugins/anatomiya/lib/scan.mjs";
 import { buildVersion } from "../plugins/anatomiya/lib/readiness.mjs";
+import { echoContext } from "../plugins/anatomiya/lib/echo.mjs";
 import { commitMap, planMap, writeMap } from "../plugins/anatomiya/lib/write.mjs";
 import { scanJson } from "../plugins/anatomiya/lib/summary.mjs";
 import { gitAhead, needsGitStub, unasked } from "./git-stub.mjs";
@@ -70,28 +71,58 @@ function commit(dir, message) {
   return git(dir, "rev-parse", "HEAD");
 }
 
+// The repositories most tests start from, each built and scanned once and copied for every test that asks for one.
+const built = [];
+after(async () => {
+  for (const dir of built) await removeTree(dir);
+});
+const copyOf = (from, to) => cpSync(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+
+let scannedOnce = null;
 /** A committed repository with one area, already scanned: a map of its own. */
 async function scanned(t) {
+  scannedOnce ??= (async () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "anatomiya-refresh-")));
+    built.push(dir);
+    init(dir);
+    source(dir, "src", 8);
+    commit(dir, "init");
+    await runScan(dir);
+    return dir;
+  })();
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "anatomiya-refresh-")));
   t.after(() => removeTree(dir));
-  init(dir);
-  source(dir, "src", 8);
-  commit(dir, "init");
-  await runScan(dir);
+  copyOf(await scannedOnce, dir);
   return dir;
 }
 
+let clonedOnce = null;
 /**
  * A clone of a repository with a remote default branch, scanned, sitting on its
- * tip. `before` shapes the remote's history before the clone is made.
+ * tip. `before` shapes the remote's history before the clone is made, and such a
+ * clone is a test's own.
  */
-async function cloned(t, before = () => {}) {
+async function cloned(t, before = null) {
   const origin = realpathSync.native(mkdtempSync(join(tmpdir(), "anatomiya-refresh-origin-")));
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "anatomiya-refresh-clone-")));
   t.after(async () => {
     await removeTree(origin);
     await removeTree(dir);
   });
+  if (before !== null) return cloneInto(origin, dir, before);
+  clonedOnce ??= (async () => {
+    const pair = ["origin", "clone"].map((name) => realpathSync.native(mkdtempSync(join(tmpdir(), `anatomiya-refresh-${name}-`))));
+    built.push(...pair);
+    return cloneInto(...pair);
+  })();
+  const first = await clonedOnce;
+  copyOf(first.origin, origin);
+  copyOf(first.dir, dir);
+  git(dir, "remote", "set-url", "origin", origin);
+  return { origin, dir };
+}
+
+async function cloneInto(origin, dir, before = () => {}) {
   init(origin);
   source(origin, "src", 8);
   commit(origin, "init");
@@ -340,6 +371,74 @@ test("a moved HEAD is scanned again, and the map on disk is the new one", async 
   assert.equal(r.reason, "scanned");
   assert.notEqual(readFileSync(join(dir, OVERVIEW), "utf8"), before);
   assert.match(readFileSync(join(dir, OVERVIEW), "utf8"), /lib\/services/);
+});
+
+/** What a delivered map says of the code it was counted from, and the digest a window recognises it by. */
+function delivery(dir) {
+  const [, digest] = /digest="(\w+)"/.exec(echoContext(dir, {}));
+  const [, said] = /^Counted from this repository's own code at [^\n]*?(, as of [^\n]*)?\.$/m.exec(echoContext(dir, {}));
+  return { digest, said: said ?? null };
+}
+
+const AT_HEAD = ", as of the commit checked out now";
+const ELSEWHERE = ", as of another commit than the one checked out now";
+
+test("a committed map HEAD has moved past is delivered as counted at another commit, and one a refresh follows is not", async (t) => {
+  const dir = await scanned(t);
+  // No record of when it was counted, as an older build left it.
+  assert.equal(delivery(dir).said, null);
+  await scanByHand(dir);
+  const before = delivery(dir);
+  assert.equal(before.said, AT_HEAD);
+
+  source(dir, "src/more", 1);
+  commit(dir, "more");
+  assert.deepEqual(delivery(dir), { digest: before.digest, said: ELSEWHERE }, "until the refresh has run, and with no second delivery for it");
+  assert.equal((await refreshRepository(dir)).reason, "scanned");
+  assert.equal(delivery(dir).said, AT_HEAD);
+
+  writeFileSync(join(dir, ".git", "info", "exclude"), "");
+  commit(dir, "commit the map");
+  assert.equal((await refreshRepository(dir)).reason, "tracked");
+  assert.equal(delivery(dir).said, ELSEWHERE);
+});
+
+test("a committed map restored over the one a scan wrote is not said to be counted at the commit checked out", async (t) => {
+  // The rules committed and the store ignored: the record of the last scan stays while git puts an older map back.
+  const dir = await scanned(t);
+  writeFileSync(join(dir, ".git", "info", "exclude"), ".claude/anatomiya/\n");
+  commit(dir, "commit the map");
+  source(dir, "src/more", 6);
+  commit(dir, "more");
+  await scanByHand(dir);
+  assert.equal(delivery(dir).said, AT_HEAD);
+
+  git(dir, "checkout", "-q", "--", ".claude");
+  assert.equal(delivery(dir).said, null);
+
+  await scanByHand(dir);
+  const path = join(dir, OVERVIEW);
+  writeFileSync(path, readFileSync(path, "utf8").replace(/\n/g, "\r\n"));
+  assert.equal(delivery(dir).said, AT_HEAD, "one git handed back with its line endings changed is the same map");
+});
+
+test("a map says nothing of the commit checked out where a scan failed or no reflog names one", async (t) => {
+  const dir = await scanned(t);
+  await scanByHand(dir);
+  const { head } = JSON.parse(readFileSync(join(dir, REFRESH_STATE), "utf8"));
+  assert.equal(head, git(dir, "rev-parse", "HEAD"));
+
+  const log = join(dir, ".git", "logs", "HEAD");
+  const kept = readFileSync(log);
+  rmSync(log);
+  assert.equal(delivery(dir).said, null);
+  writeFileSync(log, kept);
+  assert.equal(delivery(dir).said, AT_HEAD);
+
+  source(dir, "lib", 6);
+  commit(dir, "more");
+  await refreshRepository(dir, { scan: async () => { throw new Error("no"); } });
+  assert.equal(delivery(dir).said, null, "the map on disk is an older commit's, and which one the failure did not record");
 });
 
 test("a refresh whose write a hand scan beat records no failure, and the hand scan's record stands", async (t) => {
@@ -1658,6 +1757,75 @@ test("the pin moves forward with the remote, and the map is rebuilt against it",
   // The stamp covers the pin's bytes, so a scan that ran before the pin moved
   // is not the one left on disk.
   assert.ok(statSync(join(dir, OVERVIEW)).mtimeMs >= statSync(join(dir, PIN_PATH)).mtimeMs);
+});
+
+/** The pin on disk as the version `build` would have left it, having read only the files `keep` lets through. */
+function pinnedBy(dir, build, keep = () => true) {
+  const at = join(dir, PIN_PATH);
+  const { build: _own, ...pin } = JSON.parse(readFileSync(at, "utf8"));
+  const areas = pin.areas.map((a) => ({ ...a, files: a.files.filter(keep) }));
+  writeFileSync(at, JSON.stringify({ ...pin, ...(build === null ? {} : { build }), areas }));
+}
+
+const pinnedFiles = (dir) => [...loadPin(dir).areas.values()].flatMap((a) => [...a.files]).length;
+
+test("a pin another version took is taken again at the commit it names, once", async (t) => {
+  // A version that could not read a language listed none of its files, and to
+  // one that can each of them was newer than the commit that holds it.
+  for (const build of [null, "0.0.1"]) {
+    const { dir } = await cloned(t);
+    await refreshRepository(dir);
+    const { sha } = loadPin(dir);
+    pinnedBy(dir, build, (rel) => rel.endsWith("f0.ts"));
+    assert.equal(pinnedFiles(dir), 1, "the control: the older version listed one of the eight");
+
+    assert.equal((await refreshRepository(dir)).pinned, true, `taken by ${build}`);
+    assert.equal(loadPin(dir).sha, sha, "the accepted commit does not move");
+    assert.equal(loadPin(dir).build, buildVersion());
+    assert.equal(pinnedFiles(dir), 8);
+
+    const taken = readFileSync(join(dir, PIN_PATH), "utf8");
+    assert.equal((await refreshRepository(dir)).pinned, false, "and once");
+    assert.equal(readFileSync(join(dir, PIN_PATH), "utf8"), taken);
+  }
+});
+
+test("a pin another version took is left alone wherever the plugin takes none", async (t) => {
+  const { dir } = await cloned(t);
+  await refreshRepository(dir);
+  pinnedBy(dir, "0.0.1");
+  const old = readFileSync(join(dir, PIN_PATH), "utf8");
+  const left = async (why) => {
+    assert.equal((await refreshRepository(dir)).pinned, false, why);
+    assert.equal(readFileSync(join(dir, PIN_PATH), "utf8"), old, why);
+  };
+
+  writeFileSync(join(dir, "src", "f0.ts"), "export const a0 = 'edited'\n");
+  await left("an edited tree");
+  git(dir, "checkout", "-q", "--", ".");
+  git(dir, "checkout", "-q", "-b", "feature");
+  source(dir, "lib/agent", 2);
+  commit(dir, "the branch's own code");
+  await left("a branch with work of its own");
+  git(dir, "checkout", "-q", "main");
+  git(dir, "remote", "remove", "origin");
+  await left("no remote");
+});
+
+test("a shallow clone made whole is a reason to rescan, and the shallow file's bytes are not", async (t) => {
+  const { dir } = await cloned(t);
+  const whole = (await scanStamp(dir)).stamp;
+  const shallow = join(dir, ".git", "shallow");
+  writeFileSync(shallow, `${git(dir, "rev-parse", "HEAD")}\n`);
+  const cut = (await scanStamp(dir)).stamp;
+  assert.notEqual(cut, whole);
+
+  // The check's fetch of one commit writes that commit into the file beside the others.
+  writeFileSync(shallow, `${git(dir, "rev-parse", "HEAD")}\n${git(dir, "rev-parse", "HEAD")}\n`);
+  assert.equal((await scanStamp(dir)).stamp, cut);
+
+  rmSync(shallow);
+  assert.equal((await scanStamp(dir)).stamp, whole);
 });
 
 /* --- end to end, through the declared hook --- */
@@ -3110,7 +3278,7 @@ for (const [what, matches, said] of [
   ["whether the index holds unmerged paths", (line) => line.includes(" ls-files --unmerged "), /^Error: git could not be asked whether the index holds unmerged paths: /],
   ["whether a merge is in progress", (line) => line.includes(" rev-parse --verify --quiet MERGE_HEAD "), /^Error: git could not be asked whether a merge is in progress: /],
   ["whether the tree is HEAD's", (line) => line.includes(" status ") && line.includes(" --porcelain --untracked-files=no "), /^Error: git could not be asked whether the working tree matches HEAD: /],
-  ["which files the pin would hold", (line) => line.endsWith(" ls-files -z -- "), /^Error: git ls-files exited SIGTERM/],
+  ["which files the pin would hold", (line) => line.endsWith(" ls-files -z -s -- "), /^Error: git ls-files exited SIGTERM/],
 ]) {
   test(`a refresh that could not ask git for ${what} moves no pin, writes no map and records nothing`, async (t) => {
     const { dir } = await behindItsRemote(t);
@@ -3250,4 +3418,69 @@ test("the detached worker ends with exit 1 where git could not be asked, and lea
   assert.equal(r.status, 1);
   assert.match(r.stderr, /^anatomiya: git could not be asked which commit HEAD names: /);
   assert.deepEqual(claudeBytes(dir), before);
+});
+
+test("a teammate-looking commit under this clone's identity is held whatever case its address was written in", async (t) => {
+  const { origin, dir } = await cloned(t);
+  await refreshRepository(dir);
+  const first = loadPin(dir).sha;
+  source(origin, "lib/laptop", 8);
+  git(origin, "add", "-A");
+  execFileSync("git", ["commit", "-qm", "from my laptop"], { cwd: origin, stdio: "pipe", env: { ...process.env, GIT_COMMITTER_EMAIL: "Me@Clone.test" } });
+  git(dir, "pull", "-q", "--ff-only");
+  const r = await refreshRepository(dir);
+  assert.equal(r.held?.reason, "made-here");
+  assert.equal(loadPin(dir).sha, first);
+});
+
+test("a clone whose only remote has another name follows that remote's default branch", async (t) => {
+  const { origin } = await cloned(t);
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "anatomiya-refresh-named-")));
+  t.after(() => removeTree(dir));
+  await removeTree(dir);
+  execFileSync("git", ["clone", "-q", "-o", "upstream", origin, dir], { stdio: "pipe" });
+  git(dir, "config", "user.email", "me@clone.test");
+  git(dir, "config", "user.name", "Me");
+  exclude(dir);
+  await runScan(dir);
+  const r = await refreshRepository(dir);
+  assert.equal(r.pinned, true, JSON.stringify(r));
+  assert.equal(loadPin(dir).sha, git(dir, "rev-parse", "HEAD"));
+});
+
+test("a commit made while the tip is being judged is never the one pinned", { skip: process.platform === "win32" }, async (t) => {
+  const { dir } = await cloned(t);
+  const judged = git(dir, "rev-parse", "HEAD");
+  const real = process.env.PATH.split(":").map((d) => join(d, "git")).find((p) => existsSync(p));
+  const bin = realpathSync.native(mkdtempSync(join(tmpdir(), "anatomiya-refresh-bin-")));
+  t.after(() => removeTree(bin));
+  // The last thing asked before the pin is the first-parent walk: a commit lands as it ends.
+  writeFileSync(join(bin, "git"), `#!/bin/sh
+"${real}" "$@"; code=$?
+case " $* " in *" --first-parent "*) if [ ! -e "${bin}/done" ]; then touch "${bin}/done"; cd "${dir}" && PATH="${process.env.PATH}" "${real}" commit -q --allow-empty -m "meanwhile" >/dev/null 2>&1; fi;; esac
+exit $code
+`);
+  chmodSync(join(bin, "git"), 0o755);
+  const was = process.env.PATH;
+  process.env.PATH = `${bin}:${was}`;
+  let r;
+  try { r = await refreshRepository(dir); } finally { process.env.PATH = was; }
+  assert.equal(existsSync(join(bin, "done")), true, "the commit landed");
+  assert.notEqual(git(dir, "rev-parse", "HEAD"), judged);
+  assert.equal(r.pinned, false, JSON.stringify(r));
+  assert.equal(existsSync(join(dir, PIN_PATH)), false);
+});
+
+test("the refresh a hook starts outlives the hook's own process group", { skip: process.platform === "win32" }, async (t) => {
+  const dir = await scanned(t);
+  source(dir, "lib/services", 8);
+  commit(dir, "more");
+  // The hook leads a group of its own, and what is left of that group is ended once it answers.
+  const hook = spawn(process.execPath, [BIN, "refresh"], { cwd: dir, detached: true, stdio: ["pipe", "ignore", "ignore"] });
+  hook.stdin.end(JSON.stringify({ hook_event_name: "SessionStart", source: "startup", cwd: dir }));
+  await new Promise((done) => hook.on("exit", done));
+  try { process.kill(-hook.pid, "SIGTERM"); } catch (err) { if (err.code !== "ESRCH" && err.code !== "EPERM") throw err; }
+  const state = join(dir, REFRESH_STATE);
+  for (let i = 0; i < 200 && !existsSync(state); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(existsSync(state) && JSON.parse(readFileSync(state, "utf8")).ok, true);
 });

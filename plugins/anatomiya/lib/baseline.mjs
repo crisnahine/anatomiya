@@ -6,7 +6,7 @@ import { basename, join, dirname } from "node:path";
 
 import { areaCeiling, areaLabel, areaOwner, dirCount } from "./areas.mjs";
 import { generatedAt, isCorpusPath, langsIn } from "./corpus.mjs";
-import { language } from "./langs.mjs";
+import { engineOf, language, readAsText } from "./langs.mjs";
 import { readAtRevision } from "./revision.mjs";
 import { plural } from "./render-layout.mjs";
 import { encodePath, quotePath, sanitisePath } from "./encode.mjs";
@@ -32,7 +32,7 @@ export const PIN_SCHEMA = 1;
  * sha goes unreachable, and stored counts are exactly the numbers this guard
  * exists to verify (E3).
  */
-export function buildPin(areas, { sha, corpus = null, ceiling = null }) {
+export function buildPin(areas, { sha, corpus = null, ceiling = null, build = null }) {
   if (!isSha(sha)) throw new Error(`baseline sha is not a sha: ${sha}`);
   return {
     schema: PIN_SCHEMA,
@@ -45,6 +45,9 @@ export function buildPin(areas, { sha, corpus = null, ceiling = null }) {
     // one. A scan under the pin folds to it and gives nothing back, so an edit
     // that makes an area count nothing moves no other area until the pin moves.
     ...(isCount(ceiling) ? { ceiling } : {}),
+    // The version that listed the files. Another one can read languages this
+    // one could not, and a file it lists and this one did not is no newer code.
+    ...(build === null ? {} : { build }),
     areas: [...areas]
       .map((a) => ({ id: a.id, path: a.path, files: a.files.map((f) => f.rel).sort() }))
       .sort((a, b) => byCode(a.path, b.path)),
@@ -320,6 +323,7 @@ export async function measure(root, state, areas, { headParsed = null, parse, re
       pinned: counted ? pinnedShape(population) : null,
       dims: counted ? baseline.dims : [],
       gate: areaBlock(state, population, baseline),
+      lost: population?.lost ?? null,
     });
   }
   out.truncated = Boolean(measured.truncated);
@@ -384,12 +388,16 @@ function areaBlock(state, population, baseline) {
  * `driftOnly` leaves out the two reads only the scan uses, the rename map to
  * HEAD and what the fork held, for the check, which reads the drift alone.
  *
+ * `asked` is the languages a claim is asked of, or null for every one. Handed
+ * in, since the refresh hook loads this module for the pin at every session
+ * start and must not load the registry with it.
+ *
  * It throws where git could not be asked whether the pinned commit is still
  * here, what a base ref names, for a merge base, for a range or for what the
  * fork held: none of them is a pin past reach, a rename that did not happen
  * or a path the base added (F29).
  */
-export async function resolve(root, { pin, baseRef = null, head = "HEAD", driftOnly = false } = {}) {
+export async function resolve(root, { pin, baseRef = null, head = "HEAD", driftOnly = false, asked = null } = {}) {
   // Read here unless handed in. A pin on disk that will not load drops to
   // counts like no pin at all, and carries why, so nothing prints "no baseline
   // pinned" over a pin a human committed.
@@ -444,14 +452,42 @@ export async function resolve(root, { pin, baseRef = null, head = "HEAD", driftO
     partitionSize: pin.corpus,
     ceiling: pin.ceiling,
     sha: pin.sha,
+    build: pin.build ?? null,
     countsOnly: false,
     areas,
     baseRef: base.ok ? { ref: base.ref, sha: base.sha, forkPoint: base.forkPoint } : null,
     baseRefReason: base.ok ? null : base.reason,
     renames: identity ? identity.renames : new Map(),
-    drift: moved ? await driftIn(areas, moved, (paths) => generatedAt(root, base.sha, paths)) : null,
+    drift: moved ? await driftIn(areas, moved, asked, (paths) => generatedAt(root, base.sha, paths)) : null,
     sinceFork,
   });
+}
+
+/**
+ * How many files of the pinned commit the pin does not list because the version
+ * that took it read no file of their language. Read as absent then, each one
+ * is newer than the pin to every gate, and none of it is.
+ *
+ * Asked by the language and not of every unlisted file: one the pin left out
+ * for another reason, a directory below the floor say, this version would have
+ * left out too. A language found only in such directories is listed nowhere
+ * either, and the pin says how many files it passed over but not which, so a
+ * language is called unread only where it holds more files than that.
+ */
+export async function unlistedAtPin(root, state, areas, build) {
+  if (state.status !== "ok" || state.build === build) return 0;
+  const listed = [...state.areas.values()].flatMap((a) => [...a.files].map((rel) => ({ rel })));
+  const read = new Set(langsIn(listed));
+  const unread = areas.flatMap((a) => a.files).filter((f) => !read.has(f.lang ?? language(f.rel)));
+  const held = unread.length > 0 ? await filesAt(root, state.sha) : null;
+  if (held === null) return 0;
+  const passedOver = (state.partitionSize ?? listed.length) - listed.length;
+  const byLang = new Map();
+  for (const f of unread) {
+    const lang = f.lang ?? language(f.rel);
+    if (held.has(f.rel)) byLang.set(lang, (byLang.get(lang) ?? 0) + 1);
+  }
+  return [...byLang.values()].filter((n) => n > passedOver).reduce((sum, n) => sum + n, 0);
 }
 
 /**
@@ -505,6 +541,8 @@ function state(o) {
     ceiling: isCount(o.ceiling) ? o.ceiling : null,
     status: o.status,
     sha: o.sha ?? null,
+    // The version of the plugin that listed the pin's files, or null where it names none.
+    build: o.build ?? null,
     countsOnly: o.countsOnly,
     areas: o.areas ?? new Map(),
     baseRef: o.baseRef ?? null,
@@ -518,25 +556,29 @@ function state(o) {
 
 /**
  * Drift is files of the map changed over `<baseline>..<base-ref>` (E6): a
- * pinned file, or a source file the base added or renamed in. Data, prose, a
- * fixture or a generated file beside the code is counted by no claim, and was
- * charged against the pinned population all the same. A rename is one change,
- * charged where the file went, or where it was where it left every area.
+ * pinned file, or a source file the base added or renamed in, with `mapped`
+ * the pinned files it is a share of. Data, prose, a fixture, a generated file
+ * or a language no row reads is counted by no claim, so neither number holds
+ * one. A rename is one change, charged where the file went, or where it was
+ * where it left every area.
  * Files outside every mapped area are not drift: nothing claims them.
  */
-async function driftIn(areas, { changed, renames, added }, generated) {
-  const pinned = populationOf(areas);
+async function driftIn(areas, { changed, renames, added }, asked, generated) {
+  // Most languages read as text are in the map for their definitions alone, and no claim is asked of them: twenty seed
+  // `.sql` files merged beside sixty modules capped every finding about the modules.
+  const claimed = (path) => asked === null || asked.has(language(path));
+  const pinned = new Set([...populationOf(areas)].filter(claimed));
   const movedTo = new Map([...renames].map(([to, from]) => [from, to]));
   const owned = [];
   for (const path of changed) {
     if (changed.has(movedTo.get(path))) continue;
     const from = renames.get(path);
     const held = pinned.has(from ?? path);
-    if (!held && !((from !== undefined || added.has(path)) && isCorpusPath(path))) continue;
+    if (!held && !((from !== undefined || added.has(path)) && claimed(path) && isCorpusPath(path))) continue;
     const owner = areaOwner(path, areas.keys()) ?? (from === undefined ? null : areaOwner(from, areas.keys()));
     if (owner !== null) owned.push({ path, owner, held });
   }
-  // A file the pin did not hold is the corpus's only where no generator wrote it, which its own head says.
+  // A file the pin did not hold is the corpus's only where nothing past its name says somebody else wrote it.
   const fresh = owned.filter((o) => !o.held).map((o) => o.path);
   const stamped = fresh.length ? await generated(fresh) : new Set();
   const byArea = new Map();
@@ -546,7 +588,7 @@ async function driftIn(areas, { changed, renames, added }, generated) {
     byArea.set(owner, (byArea.get(owner) || 0) + 1);
     total++;
   }
-  return { total, byArea };
+  return { total, byArea, mapped: pinned.size };
 }
 
 /**
@@ -597,9 +639,14 @@ export function baselinePopulation(state, area) {
     .map(([, current]) => current)
     .sort();
 
+  // A file read as text holds no site of a parsed language's rows: `git rm` of one shell script beside sixty modules
+  // closed every claim made of the modules. It closes the rows asked of its own language, which `lost` names.
+  const closed = missing.some((p) => engineOf(language(p)) !== "lexical");
+
   return {
-    status: missing.length ? "population-change" : "ok",
-    directive: missing.length === 0,
+    status: closed ? "population-change" : "ok",
+    directive: !closed,
+    lost: new Set(missing.map(language)),
     areaPath: matched.path,
     // The pinned list, not today's glob. This is the whole guard.
     files: [...matched.files].sort().map((rel) => ({
@@ -748,9 +795,13 @@ async function countAtPin(root, state, areas, populations, { headParsed = null, 
         // an oversize pinned file is missing here and skipped at HEAD, and
         // reading that pair as a blind spot let the area state a directive with
         // one file counted at neither revision and nothing saying so.
+        // A file read as text closes only its own language's rows, as a missing one does: one 1.4 MB seed `.sql`,
+        // which holds no site of a JavaScript claim, closed all of a JavaScript directory.
+        const text = readAsText(f.lang);
         const current = headParsed?.get(f.currentRel ?? f.rel) ?? null;
-        if (p && current && current.ok !== true) continue;
-        unread++;
+        if ((p || text) && current && current.ok !== true) continue;
+        if (text) population.lost.add(f.lang);
+        else unread++;
       }
 
       // A baseline file that would not come back, or that this tool cannot read

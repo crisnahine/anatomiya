@@ -289,6 +289,46 @@ test("an edit inside a function or class body is not a site on the declaration t
   );
 });
 
+test("a function, a class or an arrow const the base held stays the base's when its signature changes", () => {
+  const slot = area(...["function_style", "doc_comment_style", "explicit_return_type", "async_error_handling"].map((key) => stated(key)));
+  const judged = (base, head) =>
+    newlyIntroduced({ area: slot, path: "src/a.ts", lang: "js", head: revision(head, { file: "f.ts" }), base: revision(base, { file: "f.ts" }) })
+      .filter((f) => slot.dimensions.some((d) => d.key === f.dimension))
+      .map((f) => `${f.dimension}@${f.line}`);
+
+  for (const [base, head] of [
+    ["export function f(a) {\n  return a\n}\n", "export function f(a, b) {\n  return b\n}\n"],
+    ["export const f = (a) => a\n", "export const f = <T,>(a: T, b = 1) => a\n"],
+    ["const f = (a) => a\n", "const f = (a: string[]) => a[0]\n"],
+    ["export default function f(a) {}\n", "export default function f(a, b) {}\n"],
+    ["export class C extends A {}\n", "export class C<T> extends A implements I {}\n"],
+    ["const f = async (a) => {\n  await a()\n}\n", "const f = async (a, b) => {\n  await a(b)\n}\n"],
+    ["class C {\n  async run(a) {\n    await a()\n  }\n}\n", "class C {\n  async run(a, b) {\n    await b()\n  }\n}\n"],
+  ]) {
+    assert.notDeepEqual(judged("", head), [], `${head} breaks a sentence as a new file`);
+    assert.deepEqual(judged(base, head), [], head);
+  }
+
+  assert.deepEqual(judged("export function f(a): string {}\n", "export function f(a) {}\n"), ["explicit_return_type@1"], "it lost the return type it declared");
+  assert.deepEqual(judged("function f(a) {}\n", "const f = (a) => {}\n"), ["function_style@1"], "the function became an arrow const");
+  assert.deepEqual(
+    judged("const f = async (a) => {\n  try { await a() } catch (e) { log(e) }\n}\n", "const f = async (a, b) => {\n  await a(b)\n}\n").filter((s) => s.startsWith("async")),
+    ["async_error_handling@1"],
+    "it lost the catch it had"
+  );
+});
+
+test("a function of a name the base already held is matched by its place and its signature before its name", () => {
+  const run = (cls, params, body) => `class ${cls} {\n  async run(${params}) {\n    await ${body}()\n  }\n}\n`;
+  const judged = (key, base, head) =>
+    only(key, newlyIntroduced({ area: area(stated(key)), path: "src/a.ts", lang: "js", head: revision(head, { file: "f.ts" }), base: revision(base, { file: "f.ts" }) })).map((f) => [f.line, f.where]);
+
+  assert.deepEqual(judged("async_error_handling", run("A", "a", "a"), run("B", "a", "a") + run("A", "a, b", "b")), [[2, "B.run"]]);
+  // Two in one place: the one whose signature stands is the old one, its body edited or not.
+  const inner = (params, body) => `{\n  const f = (${params}) => {\n    ${body}\n  }\n}\n`;
+  assert.deepEqual(judged("function_style", inner("a", "a()"), inner("x, y", "x()") + inner("a", "a(1)")), [[2, "f"]]);
+});
+
 test("a site that is or opens an arrow's expression body keeps its text, so an edit inside it is new", () => {
   const judged = (key, base, head) =>
     only(key, newlyIntroduced({ area: area(stated(key)), path: "src/a.ts", lang: "js", head: revision(head, { file: "f.ts" }), base: revision(base, { file: "f.ts" }) })).map(

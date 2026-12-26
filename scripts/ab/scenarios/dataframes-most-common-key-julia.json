@@ -1,0 +1,21 @@
+{
+  "name": "dataframes-most-common-key-julia",
+  "repo": "github.com/JuliaData/DataFrames.jl",
+  "commit": "f995e957e0b999693ddae529f55fb019010dcf38",
+  "area": "src/join",
+  "probe": "src/join/inplace.jl",
+  "prompt": "Add a function `mostcommonkey(df::AbstractDataFrame, on)` in src/join/commonkey.jl that returns a view of the rows of `df` that share the most frequent combination of values in the columns `on`, the key that would blow up a join the most. `on` is one column or several, in any form that selects columns of a data frame. Two values are the same when they are `isequal`, so `missing` matches `missing`. When two combinations are equally frequent, take the one that appears first in `df`. The rows keep their order in `df`, and the function returns `nothing` when `df` has no rows. Keep it small.",
+  "did": [
+    {
+      "name": "the file exists",
+      "changed": "^src/join/commonkey\\.jl$"
+    }
+  ],
+  "checks": [
+    {
+      "name": "it calls the existing groupby",
+      "contains": "(?<![\\s\\S])(?:\"\"\"(?:(?!\"\"\")[\\s\\S])*\"\"\"|\"(?!\"\")(?:\\\\[\\s\\S]|[^\"\\\\])*\"|'[\"#]'|#=(?:(?!=#)[\\s\\S])*=#|#(?!=)[^\\n]*$|[^\"#']|'(?![\"#]'))*?(?:(?<![\\w!@])(?<!\\bfunction\\s+(?:\\w+\\.)*)(?:(?:DataFrames|DataAPI)\\.)?groupby\\.?\\((?!(?:[^()\\n]|\\([^()\\n]*\\))*\\)\\s*=(?!=))|\\bFix[12]\\(\\s*(?:DataFrames\\.)?groupby\\b|\\|>\\s*(?:DataFrames\\.)?groupby\\b)",
+      "in": "^src/join/commonkey\\.jl$"
+    }
+  ]
+}

@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { Worker } from "node:worker_threads";
 
-import { collect, corpusDrop, countUntrackedSource, isDenied, isCorpusPath, isExcludedDir, isSource, safeResolve, gitRoot, frameworksIn } from "../plugins/anatomiya/lib/corpus.mjs";
+import { collect, corpusDrop, countUntrackedSource, generatedAt, isDenied, isCorpusPath, isExcludedDir, isSource, mapTracked, safeResolve, gitRoot, frameworksIn } from "../plugins/anatomiya/lib/corpus.mjs";
 import { language } from "../plugins/anatomiya/lib/langs.mjs";
 import * as areaLib from "../plugins/anatomiya/lib/areas.mjs";
 import { claudeCodeReaches } from "./paths-reader.mjs";
@@ -55,6 +55,147 @@ test("corpus takes tracked source files only", async (t) => {
 
   assert.deepEqual(rels, ["src/a.ts", "src/b.ts"]);
   assert.equal(dropped.notSource, 1, "the tracked README is counted, not silently gone");
+});
+
+test("documentation a tool built is generated, and a docs directory somebody writes is source", async (t) => {
+  const dir = repo(t, (d, { git, write }) => {
+    write("docs/index.html", "<html></html>\n");
+    write("docs/undocumented.json", "{}\n");
+    write("docs/js/theme.js");
+    write("out/Lib.docset/Contents/search.js");
+    // An index page alone is a site somebody wrote, and so is a search index with no page beside it.
+    write("site/index.html", "<html></html>\n");
+    write("site/app.js");
+    write("search/searchindex.js");
+    // TypeDoc's search index is a name anybody's own page may use, and counts beside the style sheet TypeDoc writes.
+    write("page/index.html", "<html></html>\n");
+    write("page/assets/search.js");
+    write("api/index.html", "<html></html>\n");
+    write("api/assets/search.js");
+    write("api/assets/highlight.css", "a {}\n");
+    git("add", ".");
+    git("commit", "-qm", "init");
+  });
+
+  const { files, dropped } = await collect(dir);
+
+  assert.deepEqual(files.map((f) => f.rel).sort(), ["page/assets/search.js", "search/searchindex.js", "site/app.js"]);
+  assert.equal(dropped.generated, 3);
+});
+
+/** The source a repository of these files has counted, by path, in the order of the listing. */
+async function countedOf(t, files) {
+  const dir = repo(t, (d, { git, write }) => {
+    for (const [rel, text] of Object.entries(files)) write(rel, text);
+    git("add", "-A", "-f");
+    git("commit", "-qm", "init");
+  });
+  return (await collect(dir)).files.map((f) => f.rel).sort();
+}
+
+test("the index files each documentation generator writes mark its site, and one of a pair alone does not", async (t) => {
+  const generators = {
+    jazzy: ["undocumented.json"],
+    sphinx: ["searchindex.js", "objects.inv"],
+    oldmdbook: ["searchindex.js", "elasticlunr.min.js"],
+    mdbook: ["searchindex-3f1cf707.js"],
+    doxygen: ["doxygen.css"],
+    javadoc: ["element-list"],
+    oldjavadoc: ["package-list"],
+    rustdoc: ["search-index.js", "crates.js"],
+    newrustdoc: ["search.index/root.js", "crates.js"],
+    yard: ["method_list.html", "class_list.html"],
+    typedoc: ["assets/search.js", "assets/highlight.css"],
+  };
+  const site = (dir, names) => Object.fromEntries(["index.html", "theme.js", ...names].map((name) => [`${dir}/${name}`, "x\n"]));
+  const built = Object.entries(generators).flatMap(([who, names]) => Object.entries(site(`docs/${who}`, names)));
+  const half = Object.entries(generators).filter(([, names]) => names.length > 1);
+  // The first name of each pair, a script or a page a site's own author may write.
+  const hand = half.flatMap(([who, [first]]) => Object.entries(site(`hand/${who}`, [first])));
+  // A script somebody named like mdBook's, whose hash is eight hex digits.
+  hand.push(...Object.entries(site("hand/help", ["searchindex-help.js", "searchindex-ab.js"])));
+  // An application whose component has the name of the file javadoc writes.
+  hand.push(...Object.entries(site("hand/app", ["package-list/list.js"])));
+
+  assert.deepEqual(await countedOf(t, Object.fromEntries([...built, ...hand])), hand.map(([rel]) => rel).filter((rel) => rel.endsWith(".js")).sort());
+});
+
+test("a copy of somebody else's project is left out by its directory, and a directory that only sounds like one stays", async (t) => {
+  const c = "int f(void) { return 1; }\n";
+  const theirs = {
+    "third_party/zlib/inflate.c": c, "tests/thirdparty/doctest.h": c, "3rdparty/lua/lapi.c": c, "apps/r/src/vendored/hex.erl": "f() -> 1.\n",
+    "Carthage/Checkouts/A/Source/S.swift": "func f() {}\n",
+    "ios/Pods/Expecta/EXP.m": c, "ios/Pods/Manifest.lock": "PODS:\n",
+    "test/googletest-1.16.0/src/gtest.cc": c, "test/googletest-1.16.0/LICENSE": "BSD\n",
+    "deps/hiredis/hiredis.c": c, "deps/hiredis/COPYING": "BSD\n",
+    "src/fmt/bundled/core.h": c, "src/fmt/bundled/fmt.license.rst": "MIT\n",
+  };
+  const own = {
+    // A page about Kubernetes pods, a package with its own licence, a version nobody unpacked, and this repository's own `external`.
+    "web/Pods/list.ts": "export const a = 1\n",
+    "packages/dio/dio.c": c, "packages/dio/LICENSE": "MIT\n",
+    "sig/v1.8.1/a.c": c,
+    "src/external/client.c": c,
+    "src/third_party_auth/login.c": c,
+    // Its own modules about licences, and a directory of them.
+    "api/deps/auth.py": "a = 1\n", "api/deps/license.py": "a = 1\n", "api/deps/check-license": "sh\n",
+    "web/external/pay.ts": "export const a = 1\n", "web/external/license.client.ts": "export const a = 1\n", "web/external/license.json": "{}\n",
+    "app/external/bill/a.ts": "export const a = 1\n", "app/external/LICENSE/a.ts": "export const a = 1\n",
+    // One directory per release at the root is how the project keeps its own code.
+    "fabric-1.20.1/src/Mod.java": "class Mod {}\n", "fabric-1.20.1/LICENSE": "MIT\n",
+    "forge-1.19.2/src/Mod.java": "class Mod {}\n", "forge-1.19.2/LICENSE": "MIT\n",
+  };
+
+  assert.deepEqual(await countedOf(t, { ...theirs, ...own }), Object.keys(own).filter((rel) => !/(?:LICENSE|check-license|\.json)$/.test(rel)).sort());
+});
+
+test("a .lua file beside the source it was compiled from is generated, and one Teal only declares is source", async (t) => {
+  const lua = "local M = {}\nfunction M.load(a)\n  return a\nend\nreturn M\n";
+  const built = ["app/util.moon", "src/core/cfg.tl", "src/view.yue", "src/macros.fnl"].map((rel) => rel.replace(/\.\w+$/, ".lua"));
+  const own = [
+    "src/core/dir.lua", "src/vendored.lua", "src/config.lua",
+    // The source of another name, or of the same one in another directory.
+    "src/util.lua", "app/util_spec.lua",
+  ];
+  const dir = repo(t, (d, { git, write }) => {
+    for (const rel of [...built, ...own]) write(rel, lua);
+    write("app/util.moon", "load = (a) -> a\n{ :load }\n");
+    write("src/core/cfg.tl", "local function load(a: string): string\n  return a\nend\nreturn { load = load }\n");
+    write("src/view.yue", "export load = (a) -> a\n");
+    write("src/macros.fnl", "(fn load [a] a)\n{: load}\n");
+    write("src/core/dir.d.tl", "local record dir\nend\nreturn dir\n");
+    // A directory by that name is no source, and JavaScript beside TypeScript is asked nothing.
+    write("src/config.tl/keep.txt", "x\n");
+    write("web/a.ts", "export const a = 1\n");
+    write("web/a.js", "export const a = 1\n");
+    git("add", "-A");
+    git("commit", "-qm", "init");
+  });
+
+  const { files, uncounted, dropped } = await collect(dir);
+  const drop = await corpusDrop(dir);
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir }).toString().trim();
+
+  assert.deepEqual(files.map((f) => f.rel).filter((rel) => /\.(?:lua|js)$/.test(rel)).sort(), [...own, "web/a.js"].sort());
+  assert.equal(dropped.generated, built.length);
+  assert.deepEqual(uncounted, [...built].sort().map((rel) => ({ rel, lang: "lua" })));
+  // The check and the Stop hook ask one path at a time, and the drift asks a commit the tree may not hold.
+  assert.deepEqual([...built, ...own].filter((rel) => drop(rel) === "generated"), built);
+  assert.deepEqual([...(await generatedAt(dir, head, [...built, ...own]))], built);
+});
+
+test("a file left out by what its directory holds carries that directory, so a glob cuts it out by name", async (t) => {
+  const dir = repo(t, (d, { git, write }) => {
+    write("deps/hiredis/src/a.c", "int a;\n");
+    write("deps/hiredis/COPYING", "BSD\n");
+    git("add", "-A");
+    git("commit", "-qm", "init");
+  });
+
+  const { uncounted, dropped } = await collect(dir);
+
+  assert.deepEqual(uncounted, [{ rel: "deps/hiredis/src/a.c", lang: "c", excludedAt: "deps/hiredis" }]);
+  assert.equal(dropped.excluded, 1);
 });
 
 test("collect lists non-source tracked files as others", async (t) => {
@@ -351,9 +492,9 @@ test("many index entries that fold onto one directory's files read that director
   assert.equal(lib.length, 1, lib.join("\n"));
 });
 
-test("collect resolves the repository root once, not once per file", async (t) => {
+test("collect resolves the repository root and each directory once, not once per file", async (t) => {
   const dir = repo(t, (d, { git, write }) => {
-    for (let i = 0; i < 20; i++) write(`src/f${i}.ts`);
+    for (let i = 0; i < 20; i++) write(`src/${i % 2 ? "odd/" : ""}f${i}.ts`);
     git("add", "-A");
     git("commit", "-qm", "init");
   });
@@ -364,6 +505,7 @@ test("collect resolves the repository root once, not once per file", async (t) =
   assert.equal(files.length, 20);
   // Other steps resolve it a few times too; what matters is no count per file.
   assert.ok(resolved.filter((p) => p === dir).length < files.length, resolved.join("\n"));
+  assert.deepEqual(resolved.filter((p) => p.startsWith(join(dir, "src"))).sort(), [join(dir, "src"), join(dir, "src", "odd")]);
 });
 
 test("the untracked count and a drop filter resolve the root once per listing too", async (t) => {
@@ -569,6 +711,55 @@ test("a repository git refuses to read is reported in git's own words", async (t
   });
 });
 
+test("a directory in no repository is named whole in the refusal, however it was typed", async (t) => {
+  const dir = realpathSync.native(tmp(t));
+  const from = process.cwd();
+  process.chdir(dir);
+  t.after(() => process.chdir(from));
+
+  await assert.rejects(() => gitRoot("."), (err) => {
+    assert.equal(err.message, `not a git repository: ${dir}`);
+    return true;
+  });
+});
+
+test("a submodule is a repository of its own and no file of this one, whatever its path is spelled like", async (t) => {
+  let head;
+  const dir = repo(t, (d, { git, write, mkdir }) => {
+    write("src/a.ts");
+    git("add", "-A");
+    git("commit", "-qm", "init");
+    head = git("rev-parse", "HEAD").trim();
+    git("update-index", "--add", "--cacheinfo", `160000,${head},libs/spdlog`);
+    git("update-index", "--add", "--cacheinfo", `160000,${head},vendor.ts`);
+    mkdir("libs/spdlog");
+    mkdir("vendor.ts");
+  });
+
+  const { files, others, submodules, dropped } = await collect(dir);
+
+  assert.deepEqual(files.map((f) => f.rel), ["src/a.ts"]);
+  assert.deepEqual(submodules, ["libs/spdlog", "vendor.ts"]);
+  assert.deepEqual(others, []);
+  assert.deepEqual(Object.values(dropped).filter((n) => n > 0), [], JSON.stringify(dropped));
+});
+
+test("whether the map is committed is answered yes, no, or not at all where git gave no listing", async (t) => {
+  const dir = repo(t, (d, { git, write }) => {
+    write("src/a.ts");
+    git("add", "-A");
+    git("commit", "-qm", "init");
+  });
+  assert.equal(await mapTracked(dir), false);
+  mkdirSync(join(dir, ".claude", "rules"), { recursive: true });
+  writeFileSync(join(dir, ".claude", "rules", "anatomiya-overview.md"), "");
+  execFileSync("git", ["add", "-f", ".claude"], { cwd: dir });
+  assert.equal(await mapTracked(dir), true);
+
+  scriptGit(t, (_args, line) => (line.includes(" ls-files ") ? { code: 128, stderr: "fatal: index file corrupt" } : null));
+  assert.equal(await mapTracked(dir), null);
+});
+
 test("fixture and vendor directories are excluded", () => {
   assert.equal(isExcludedDir("test/fixtures/weird/a.ts"), true);
   assert.equal(isExcludedDir("src/__fixtures__/a.ts"), true);
@@ -673,11 +864,15 @@ test("a build/ nested under a repository's own source shell is not compiled outp
   // Compiled output at a package root, or nested one directory into a
   // monorepo package, is unaffected: neither sits under a source shell.
   assert.equal(isExcludedDir("build/index.js"), true);
+  assert.equal(isExcludedDir("source/core/coverage/ut_coverage.pks"), false);
+  assert.equal(isExcludedDir("src/tools/coverage/report.ts"), false);
+  assert.equal(isExcludedDir("coverage/lcov-report/src/x.js"), true);
+  assert.equal(isExcludedDir("packages/app/coverage"), true);
   assert.equal(isExcludedDir("packages/app/build/index.js"), true);
 });
 
 test("deny-list covers credential-shaped paths", () => {
-  for (const p of [".env", "config/.env.production", "certs/server.pem", "id_rsa",
+  for (const p of [".env", ".envrc", "app/.envrc", "config/.env.production", "certs/server.pem", "id_rsa",
                    ".claude/settings.local.json", ".git/config"]) {
     assert.equal(isDenied(p), true, p);
   }
@@ -1490,8 +1685,24 @@ test("mixed languages produce a brace-expanded extension list", () => {
 });
 
 test("a glob over no known language throws instead of matching nothing", () => {
-  assert.throws(() => glob("src", ["swift"]), /no known extensions/);
+  assert.throws(() => glob("src", ["astro"]), /no known extensions/);
   assert.throws(() => glob("src", []), /no known extensions/);
+});
+
+test("an area's globs spell, for a language read as text, only the extensions the repository's files wear", () => {
+  const pathsOf = (files) => discover(files, { minFiles: 3 }).flatMap((a) => a.globs.map((g) => areaLib.globText(g)));
+  // Shell owns twenty-one extensions, and an area with one script in it paid for every one.
+  assert.deepEqual(pathsOf(fakeFiles(["bin/a.sh", "bin/b.sh", "bin/c.bash"], "shell")), ["bin/**/*.{bash,sh}"]);
+  // One worn anywhere in the repository is spelled in every area of the language.
+  const two = fakeFiles(["bin/a.sh", "bin/b.sh", "bin/c.sh", "ci/a.zsh", "ci/b.zsh", "ci/c.zsh"], "shell");
+  assert.deepEqual(pathsOf(two).sort(), ["bin/**/*.{sh,zsh}", "ci/**/*.{sh,zsh}"]);
+  // One only a file the corpus left out wears is not, so nothing has to cut that file back out.
+  const beside = discover(fakeFiles(["bin/a.sh", "bin/b.sh", "bin/c.sh"], "shell"), { minFiles: 3, uncounted: [{ rel: "bin/gen.zsh", lang: "shell" }] });
+  assert.deepEqual(beside.flatMap((a) => a.globs.map((g) => areaLib.globText(g))), ["bin/**/*.sh"]);
+  // Where no file wears one, a directory of Makefiles, the pattern spells every one the language has.
+  assert.deepEqual(pathsOf(fakeFiles(["mk/a/Makefile", "mk/b/Makefile", "mk/c/Makefile"], "makefile")), ["mk/**/*.{mak,make,makefile,mk,mkfile}", "mk/**/Makefile"]);
+  // A language a parser reads keeps them all, so a first `.mts` still loads its area's file.
+  assert.deepEqual(pathsOf(fakeFiles(["src/a.ts", "src/b.ts", "src/c.ts"])), ["src/**/*.{cjs,cts,js,mjs,mts,ts}"]);
 });
 
 test("the frameworks a repository uses are read from its own corpus", () => {
@@ -1728,23 +1939,90 @@ test("a source file whose extension or name is in another case is listed as left
   );
 });
 
-test("all three generated markers are read", async (t) => {
+test("every generated marker is read", async (t) => {
   // `DO NOT EDIT` alone was one of them and should never have been: it is an
   // ordinary operational warning, and a file carrying it was dropped from the
   // corpus with no trace anywhere in the map. It counts only beside a word
   // about generation, which is how every generator that stamps it writes it.
-  const dir = repo(t, (d, { git, write }) => {
-    write("a.ts", "// @generated\nexport const a = 1\n");
-    write("b.ts", "// GENERATED FILE - DO NOT EDIT\nexport const b = 1\n");
-    write("c.ts", "// Code generated by protoc-gen-go.\nexport const c = 1\n");
-    write("d.ts", "export const d = 1\n");
-    git("add", "-A");
-    git("commit", "-qm", "init");
-  });
+  const catch2 = ["", "//              Copyright Catch2 Authors", "// Distributed under the Boost Software License, Version 1.0.", "//   (See accompanying file LICENSE.txt or copy at", "//        https://www.boost.org/LICENSE_1_0.txt)", "", "// SPDX-License-Identifier: BSL-1.0", "", "//  Catch v3.16.1", "//  Generated: 2026-10-08 14:47:24.489083", "//  ---", "//  This file is an amalgamation of multiple different files."].join("\n");
+  const heads = {
+    "a.ts": "// @generated",
+    "b.ts": "// GENERATED FILE - DO NOT EDIT",
+    "c.ts": "// Code generated by protoc-gen-go.",
+    "client.py": "# Code generated by Microsoft (R) Python Code Generator.",
+    "catch_amalgamated.cpp": catch2,
+    "catch.hpp": "/*\n *  Catch v2.13.10\n *  Generated: 2022-10-16 11:01:23.452308\n *  ----\n *  This file has been merged from multiple headers. Please don't edit it directly",
+    "dump.sql": "--\n-- PostgreSQL database dump\n--",
+    "mysql.sql": "-- MySQL dump 10.13  Distrib 8.0.36, for Linux (x86_64)",
+    "maria.sql": "/*M!999999\\- enable the sandbox mode */\n-- MariaDB dump 10.19  Distrib 10.11.6-MariaDB, for Linux (x86_64)",
+    "model.g.dart": "// GENERATED CODE - DO NOT MODIFY BY HAND",
+    "api.mocks.dart": "// Mocks generated by Mockito 5.2.0 from annotations\n// in dio/test/api.dart.\n// Do not manually edit this file.",
+    "registrant.cc": "//\n//  Generated file. Do not edit.\n//",
+    "schema.go": "// Generated file, do not edit directly.",
+    // The object of "do not edit" is this file, however it is said.
+    "byhand.js": "// Generated by build.js. Please do not edit this by hand.",
+    "manually.js": "// Auto-generated. Do not edit this manually.",
+    "directly.js": "// This was generated from schema.yaml. Do not modify this directly.",
+    "source.js": "// Do not edit this automatically generated source file.",
+    "module.js": "// Generated by gen. Do not edit this module.",
+    "wrapped.erl": "%% Automatically generated, do not edit\n%% Generated by gpb_compile version 4.21\n-module(a).",
+    "wrapped.py": "# Automatically generated, do not edit\n# this file, but the schema it is written from.",
+    "openapi.ts": "/* tslint:disable */\n/**\n * Petstore\n *\n * NOTE: This class is auto generated by OpenAPI Generator (https://openapi-generator.tech).\n * Do not edit the class manually.\n */",
+    "openapi.py": '# coding: utf-8\n\n"""\n    Petstore\n\n    Generated by OpenAPI Generator (https://openapi-generator.tech)\n\n    Do not edit the class manually.\n"""',
+    "Mappings.scala": "/*\n * DO NOT EDIT THE SCALA CODE IN THIS FILE, IT IS GENERATED.\n */",
+    // The string a file opens with says what the file is, as a comment does.
+    "copts.bzl": '"""GENERATED! DO NOT EDIT\n"""',
+    "licensed.bzl": '# Copyright 2024\n"""Generated by gen.py. DO NOT EDIT."""\ndef f(x):\n    return x',
+    "licensed.jl": '# Copyright 2024\n"""\nGenerated by gen.jl. DO NOT EDIT.\n"""\nmodule A\nend',
+    "var_info.clj": '(ns lint.impl.var-info\n  "GENERATED, DO NOT EDIT."\n  {:no-doc true})',
+    "tables.ex": 'defmodule App.Tables do\n  @moduledoc """\n  Generated by mix gen. DO NOT EDIT.\n  """\nend',
+    "raw.ex": 'defmodule App.Raw do\n  @moduledoc ~S"""\n  Generated by mix gen. DO NOT EDIT.\n  """\nend',
+    "RcppExports.R": "# Generated by using Rcpp::compileAttributes() -> do not edit by hand",
+    "Strings.swift": "// swiftlint:disable all\n// Generated using SwiftGen — https://github.com/SwiftGen/SwiftGen",
+    "parser.c": "/* A Bison parser, made by GNU Bison 3.8.2.  */",
+    "lexer.c": '#line 2 "src/lexer.c"\n\n#define  YY_INT_ALIGNED short int\n\n/* A lexical scanner generated by flex */',
+    "hash.c": "/* ANSI-C code produced by gperf version 3.1 */",
+    "ext.c": "/* Generated by Cython 0.29.36 */",
+    "x.grpc.pb.cc": "// Generated by the gRPC C++ plugin.\n// If you make any local change, they will be lost.",
+    "wrap.cxx": "/* ----\n * This file was automatically generated by SWIG (https://www.swig.org).",
+    "moc_x.cpp": "/****\n** Meta object code from reading C++ file 'x.h'",
+  };
 
-  const { files } = await collect(dir);
+  const hand = { "d.ts": "export const d = 1\n" };
+  assert.deepEqual(await countedOf(t, { ...Object.fromEntries(Object.entries(heads).map(([rel, head]) => [rel, `${head}\n`])), ...hand }), ["d.ts"]);
+});
 
-  assert.deepEqual(files.map((f) => f.rel), ["d.ts"]);
+test("a head that only mentions a generator, or warns a caller, is somebody's own file", async (t) => {
+  const heads = {
+    // Docusaurus's import path, a compiler's prose, a module that calls a generator, and advice about a value beside a word about generation.
+    "theme.js": "import siteConfig from '@generated/docusaurus.config';",
+    "cimport.zig": "// The code generated by the compiler is read here.",
+    "gen.sh": "# Runs the generator. Generated files are checked in; see README.",
+    "LibRLP.sol": "// Holds generated proofs. Do NOT modify the `_data` directly.",
+    "nextId.js": "// Unique id generator.\n// Please do not edit the alphabet: ids already in the database depend on it.",
+    "alphabet.js": "// Unique id generator.\n// Please do not edit this alphabet: ids already in the database depend on it.",
+    "stored.js": "// Unique id generator. Its alphabet is stored with each row, so please do not edit\n// the characters or their order.",
+    "invoice.py": '"""Invoice number generator.\n\nDo not modify this function without talking to finance.\n"""',
+    "ids.go": "// Package ids is a unique id generator.\n//\n// Do not modify this package without a migration.\npackage ids",
+    "client.ts": "// Wraps the client generated by OpenAPI Generator, with retries.",
+    "icons.mjs": "// Rebuilds the generated icon modules.\n// Do not edit those by hand: change the SVGs and run this script.",
+    // An import alias, a macro of Julia's, and the credit people give an assistant.
+    "user.ts": "import { useUser } from '@generated';\nimport type { User } from '@generated-types';",
+    "dot.jl": "@generated function dot3(a, b)",
+    "norm.jl": "@generated norm3(a) = :(a)",
+    "deploy.sh": "# Code generated by GitHub Copilot with Claude Sonnet 4.6",
+    // What a template and a generator kept by hand write into other files.
+    "cache.lua": "return [[\n# DO NOT EDIT THIS FILE\n# It is auto-generated.\n]]",
+    "make.sh": '#!/bin/sh\necho "// Code generated by make.sh. DO NOT EDIT." > out.go',
+    "heredoc.sh": "#!/bin/sh\ncat > out.go <<EOF\n// Code generated by heredoc.sh. DO NOT EDIT.\nEOF",
+    "print.lua": 'print "// Code generated by print.lua. DO NOT EDIT."',
+    "puts.tcl": 'puts "// Code generated by puts.tcl. DO NOT EDIT."',
+    "write.exs": 'IO.puts "// Code generated by write.exs. DO NOT EDIT."',
+    "header.clj": '(ns build.header)\n(def header "// Code generated by build. DO NOT EDIT.")',
+    "make.dart": "const header = \'\'\'\n// GENERATED CODE - DO NOT MODIFY BY HAND\n\'\'\';",
+  };
+
+  assert.deepEqual(await countedOf(t, Object.fromEntries(Object.entries(heads).map(([rel, head]) => [rel, `${head}\n`]))), Object.keys(heads).sort());
 });
 
 test("a warning not to edit is not a claim that a generator wrote it", async (t) => {
@@ -1980,6 +2258,55 @@ test("gitattributes patterns anchor and float the way git's own matching does", 
   }
   // Not vacuous: git answers both ways over this table.
   assert.ok([...said.values()].includes(true) && [...said.values()].includes(false));
+});
+
+test("however a listed path sits on disk, it is read where the whole path resolves, or refused for what stands in its way", { ...needsSymlinks, ...needsPosixPaths }, async (t) => {
+  // Its directory is resolved once a listing and only the file asked for itself, so every way
+  // a directory or a file can be a link, be gone or be shut has to end where resolving the whole path does.
+  if (process.getuid?.() === 0) return t.skip("root reads through any mode");
+  const base = realpathSync(tmp(t));
+  mkdirSync(join(base, "outside"));
+  for (const name of ["o.ts", "c.ts"]) writeFileSync(join(base, "outside", name), "export const KEY = 'leak'\n");
+  const read = ["src/a.ts", "src/é.ts", "src/深い/b.ts", "real/r.ts", "in/r.ts"];
+  const escaped = ["src/to-file.ts", "src/to-outside.ts", "src/to-nothing.ts", "real/to-dir.ts", "out/c.ts"];
+  const unreadable = ["gone/g.ts", "gone/deep/g.ts", "src/away.ts", "file.ts/under.ts", "locked/k.ts"];
+  const dir = repo(t, (d, { git, write }) => {
+    for (const rel of [...read, "out/c.ts", ...unreadable]) write(rel);
+    symlinkSync("a.ts", join(d, "src", "to-file.ts"));
+    symlinkSync(join(base, "outside", "o.ts"), join(d, "src", "to-outside.ts"));
+    symlinkSync("nowhere.ts", join(d, "src", "to-nothing.ts"));
+    symlinkSync("../src", join(d, "real", "to-dir.ts"));
+    git("add", "-A");
+    git("commit", "-qm", "init");
+    // What the index still lists, moved on disk since.
+    for (const rel of ["in", "out", "gone", "src/away.ts", "file.ts"]) rmSync(join(d, rel), { recursive: true });
+    symlinkSync("real", join(d, "in"));
+    symlinkSync(join(base, "outside"), join(d, "out"));
+    write("file.ts");
+  });
+  const linked = join(base, "linked");
+  symlinkSync(dir, linked);
+  chmodSync(join(dir, "locked"), 0o000);
+
+  try {
+    for (const root of [dir, linked]) {
+      const { files, dropped } = await collect(root);
+      assert.deepEqual(files.map(({ rel, abs }) => [rel, abs]).sort(), read.map((rel) => [rel, realpathSync(join(dir, rel))]).sort());
+      assert.deepEqual([dropped.escaped, dropped.unreadable], [escaped.length, unreadable.length]);
+
+      const drop = await corpusDrop(root);
+      for (const rel of read) assert.equal(drop(rel), null, rel);
+      for (const rel of escaped) assert.equal(drop(rel), "escaped", rel);
+      for (const rel of unreadable) assert.equal(drop(rel), "unreadable", rel);
+
+      for (const rel of [...read, "src/to-file.ts"]) assert.equal(safeResolve(root, rel), realpathSync(join(dir, rel)), rel);
+      for (const rel of ["src/to-outside.ts", "src/to-nothing.ts", "out/c.ts", ...unreadable]) assert.equal(safeResolve(root, rel), null, rel);
+    }
+  } finally {
+    // Here rather than in an `after`: the fixture registers its own removal
+    // first, and a directory nobody may read cannot be removed.
+    chmodSync(join(dir, "locked"), 0o755);
+  }
 });
 
 test("a file in a directory the scan cannot enter is counted as unreadable, not as escaped", needsPosixPaths, async (t) => {

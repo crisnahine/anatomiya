@@ -17,6 +17,7 @@ const USAGE = [
   "       anatomiya find   <words>... [--format <name>]",
   "       anatomiya doctor",
   "       anatomiya setup  [--dry-run]",
+  "       anatomiya --version",
   "",
   "A command word is required. Given none, this usage is what prints, and",
   "nothing is written; an unknown one is refused by name.",
@@ -64,12 +65,15 @@ const USAGE = [
   "directory the map is written to where the next scan removes files a killed",
   "scan was about to remove.",
   "",
-  "doctor prints a line for node, one for each engine (oxc, prism and",
-  "tree-sitter) and one for each package beside them: flow-remove-types and",
-  "the optional typescript. The tree-sitter line counts the grammar files that",
-  "load and are the ones this plugin shipped (grammars: 7 of 7). tree-sitter",
-  "reads Python, PHP, Go, Java, C#, Rust and Kotlin. Run inside a mapped",
-  "repository it also says how many definitions its code index holds.",
+  "doctor prints the version of this plugin, a line for node, one for git, one",
+  "for each engine (oxc, prism, tree-sitter and lexical) and one for each",
+  "package beside them: flow-remove-types and the optional typescript. The",
+  "tree-sitter line counts the grammar files that load and are the ones this",
+  "plugin shipped (grammars: 7 of 7). tree-sitter reads Python, PHP, Go, Java,",
+  "C#, Rust and Kotlin, and lexical reads 274 more as text, with nothing to",
+  "install. Run inside a mapped repository it also says how many definitions",
+  "its code index holds, where the last background refresh of the map failed",
+  "when and why, and where git tracks the map that no refresh rewrites it.",
   "",
   "find lists the six definitions in the code index the last scan wrote that",
   "best answer its words, each with its parameters, place, kind, how many",
@@ -151,7 +155,12 @@ const COMMANDS = {
     // The one verb that runs on a node under the floor: saying so, with the
     // fix, is its job, and its own row does.
     anyNode: true,
-    async run() {
+    async run(_cwd, opts) {
+      if (opts.version) {
+        const { versionLine } = await import("../lib/readiness.mjs");
+        console.log(versionLine());
+        return;
+      }
       // Exit 0 whichever way it came out: what it found is the report, and a
       // non-zero exit would read as a probe that could not run.
       const { runDoctor } = await import("../lib/commands.mjs");
@@ -198,6 +207,17 @@ const COMMANDS = {
       // than the one after it.
       const { runNotice } = await import("../lib/hook-verbs.mjs");
       respond(await runNotice(cwd, await readPayload()));
+    },
+  },
+  allow: {
+    path: true,
+    dryRun: false,
+    formats: ["json"],
+    hook: true,
+    async run() {
+      // The same guarantee, on the plugin's own tool.
+      const { runAllow } = await import("../lib/hook-verbs.mjs");
+      respond(runAllow(await readPayload()));
     },
   },
   reuse: {
@@ -294,6 +314,7 @@ function parseArgs(argv) {
   // mistyped command was read as a path and refused as a bad repository, which
   // names the wrong fix. A mistyped option was already refused by name.
   if (argv.length === 0 || argv[0] === "-h" || argv[0] === "--help") return { cmd: null, help: true };
+  if (argv[0] === "--version") return { cmd: "doctor", version: true };
   if (!Object.hasOwn(COMMANDS, argv[0])) {
     if (argv[0].startsWith("-")) refuse(`no command given, and an option cannot stand in for one: ${argv[0]}`);
     refuse(`unknown command: ${argv[0]}`);
@@ -375,11 +396,9 @@ if (cannotRun === null) {
 } else if (verb?.anyNode) cannotRun = await load().then(() => null, () => cannotRun);
 
 if (cannotRun !== null) {
+  console.error(`anatomiya: ${cannotRun}`);
   if (verb?.hook) process.stdout.on("error", () => {}).write("{}");
-  else {
-    console.error(`anatomiya: ${cannotRun}`);
-    process.exitCode = 1;
-  }
+  else process.exitCode = 1;
 } else {
   // A reader that stops early (`check | head`) closes the pipe, and the next
   // write failed with an unhandled EPIPE and a stack trace. Output nobody reads
@@ -410,7 +429,9 @@ if (cannotRun !== null) {
       if (COMMANDS[opts.cmd]?.hook) {
         // Answered, and then nothing: the exit code is 0 because nothing set it,
         // and no `process.exit` runs, which would drop a write the pipe has not
-        // flushed.
+        // flushed. Why goes to stderr, which on exit 0 only Claude Code's debug
+        // log shows: without it a broken install reads as nothing to say.
+        console.error(`anatomiya ${opts.cmd}: ${locator(String(err?.stack ?? err).split("\n").slice(0, 2).join(" "))}`);
         respond({});
       } else {
         // A missing repository, an unreadable tree or a git that will not run are

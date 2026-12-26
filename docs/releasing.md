@@ -30,9 +30,11 @@ on a release that already existed. Push the tag and let the workflow make the re
   the gate table, the command list, every command line that runs
   `plugins/anatomiya/bin/anatomiya.mjs` in `README.md`, `CONTRIBUTING.md`, the top-level `docs/*.md`
   files and the command files, parsed as the binary parses it, the severity table quoting every
-  reason `check` prints, and every shipped key having an intake row. Run it in a checkout: it asks
-  git for the tracked files, and where git cannot list them, as in a `git archive` copy, it exits 1
-  with two lines, the refusal and a count of one claim, and checks nothing.
+  reason `check` prints, and every shipped key having an intake row. `RULES` in `scripts/check-docs.mjs`
+  is the whole list, the caveat codes, the language, engine and grammar counts, the glossary's words and
+  the paths a document names among them. Run it in a checkout: it asks
+  git for the tracked files, and where git cannot list them, as in a `git archive` copy, it says so
+  and exits 1 with that refusal counted as a claim, having checked only what needs no such list.
 - [ ] `npm run validate` passes. Four checks, in the order `package.json` runs them: the manifests
       (`scripts/validate.mjs`), the shipped set (`scripts/shipped.mjs`), the plugin's own lockfile
       (`scripts/plugin-lock.mjs --check`), and the grammar files (`scripts/grammars.mjs --check`).
@@ -50,7 +52,7 @@ on a release that already existed. Push the tag and let the workflow make the re
   total, so the files in a scope are each held to one: an aggregate over a scope says nothing about
   one file inside it, whichever scope it is drawn around. A library file no test loads has no row in
   that record, so the gate lists `plugins/anatomiya/lib` and names such a file as under every floor;
-  the three worker shells, which run only in forked children, are named as such.
+  the four worker shells, which run only in forked children, are named as such.
 - [ ] The line-ending pass is green: `node scripts/line-endings.mjs`. CI's two Windows legs are this
       pass, since a Windows runner checks out with `core.autocrlf=true`; the script is how to run it
       before pushing. It runs the suite as a Windows runner checks it out:
@@ -58,7 +60,7 @@ on a release that already existed. Push the tag and let the workflow make the re
       write a file holding `[core]` and `autocrlf = true`, and run every test file in the clone one
       at a time with `GIT_CONFIG_SYSTEM` pointing at that file, so every `git init` a test makes
       converts line endings too. `git ls-files --eol` there lists the tracked text as `w/crlf` and
-      the seven grammars as `w/-text`. It catches a test that reads a tracked file as text and
+      the seven grammars and the two PNG images as `w/-text`. It catches a test that reads a tracked file as text and
       compares bytes, offsets or a multi-line match. Why the clone stands in for the runner, and
       what Windows does with a held file, a process id and a name in another case, is read from the
       owners' pages and source in `docs/research/what-windows-does-with-a-name-a-lock-and-a-pid.md`.
@@ -82,7 +84,7 @@ on a release that already existed. Push the tag and let the workflow make the re
       44 repositories `docs/measurements/2026-10-11-cochange.md` names gives the numbers the documents
       cite, and they still match.
 - [ ] For a change to `find`'s ranking or to the index rows it reads, `node scripts/find-replay.mjs`
-      over indexes scanned at the commits the four A/B scenarios name, and django at the one H60 names,
+      over indexes of atuin, gitea, mastodon and eslint scanned at the commits their A/B scenarios name, and django at the one H60 names,
       gives a score no lower than H60 records, and `--sweep` finds no weight set scoring higher.
 - [ ] A real session runs the plugin from the checkout: `claude -p "<a task that adds a file>"
       --plugin-dir plugins/anatomiya --setting-sources project,local` in a corpus copy, and its
@@ -92,8 +94,7 @@ on a release that already existed. Push the tag and let the workflow make the re
 
 ## The version
 
-Move only the manifests of the plugin you are releasing. The two version numbers answer to different
-upstreams and are not meant to move together.
+Move only the manifests of the plugin you are releasing. The marketplace has no version of its own.
 
 - [ ] The manifests in the table above. `package-lock.json` carries the plugin's version under its own
       workspace path (`npm install --package-lock-only` writes it), and that entry is the one read:

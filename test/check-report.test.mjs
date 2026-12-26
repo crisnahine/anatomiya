@@ -108,7 +108,7 @@ test("a caveat carries a code, so a reader never has to match prose", async (t) 
 
   assert.deepEqual(r.caveats[0], {
     code: "no-map",
-    message: "no map on disk, so nothing was stated and nothing can be enforced",
+    message: "no map on disk, so nothing can be enforced; run `/anatomiya:scan` first",
   });
   const codes = new Set(Object.values(CAVEATS));
   for (const c of r.caveats) {
@@ -137,7 +137,7 @@ test("the report says which shape it is, and the rules audit reaches it whole", 
 test("no caveat reaches the report without a code", () => {
   // The codes are the record's, so one site left pushing a bare string is a
   // caveat a machine reader can only tell apart by matching its sentence.
-  const src = readFileSync(join(ANATOMIYA, "lib", "check.mjs"), "utf8");
+  const src = ["check.mjs", "judge.mjs"].map((file) => readFileSync(join(ANATOMIYA, "lib", file), "utf8")).join("\n");
 
   // One `push`, inside the helper that takes a code. Everywhere else calls it.
   assert.equal((src.match(/caveats\.push\(/g) ?? []).length, 1, "a caveat is still pushed without a code");
@@ -145,11 +145,11 @@ test("no caveat reaches the report without a code", () => {
   // Any first argument, not the literal `caveats`: a helper that spells the
   // list some other way would otherwise be invisible to this count.
   const named = [...src.matchAll(/(?<!function )\bcaveat\(\s*\w+,\s*([^,]+),/g)].map((m) => m[1].trim());
-  // A count rather than a floor. 29 codes over 29 sites: one site takes two
+  // A count rather than a floor. 30 codes over 30 sites: one site takes two
   // from its caller, one reads four off the parse, and `no-merge-base`,
   // `head-oversize`, `rules-unlisted` and `base-unreadable` are each reached
   // from two of them.
-  assert.equal(named.length, 29, `${named.length} coded caveat sites, so the count moved`);
+  assert.equal(named.length, 30, `${named.length} coded caveat sites, so the count moved`);
   for (const name of named) {
     // Never a literal. Beside `CAVEATS.X` two sites read the table through
     // something else: `code`, which an unread corpus takes from its caller
@@ -494,14 +494,14 @@ test("a caveat reaches the annotations carrying its code, so a degraded run cann
   const out = formatReportGithub(
     bare({
       caveats: [
-        { code: CAVEATS.NO_MAP, message: "no map on disk, so nothing was stated and nothing can be enforced" },
+        { code: CAVEATS.NO_MAP, message: "no map on disk, so nothing can be enforced; run `/anatomiya:scan` first" },
         { code: CAVEATS.DIFF_UNREADABLE, message: "the diff against main could not be read" },
       ],
     })
   );
 
   assert.deepEqual(out.split("\n"), [
-    "::warning title=no-map::no map on disk, so nothing was stated and nothing can be enforced",
+    "::warning title=no-map::no map on disk, so nothing can be enforced; run /anatomiya:scan first",
     "::warning title=diff-unreadable::the diff against main could not be read",
     "::notice::0 MUST-FIX, 0 FIX, 0 NIT",
     "",

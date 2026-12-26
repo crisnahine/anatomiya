@@ -87,8 +87,8 @@ function reachedFrom(entry, edges = graph()) {
   return reached;
 }
 
-// The two shells the pool forks, each with the body it hosts behind it.
-const WORKERS = ["parse-worker.mjs", "tree-sitter-worker.mjs"];
+// The three shells the pool forks, each with the body it hosts behind it.
+const WORKERS = ["parse-worker.mjs", "tree-sitter-worker.mjs", "lexical-worker.mjs"];
 
 test("no module the parse worker reaches imports node:child_process", () => {
   // A parse child loading every engine's rows reaches the two Ruby dimension
@@ -147,7 +147,7 @@ const UNASKED_HANDLED = {
   "authors.mjs authorsByFile": ["SAYS SO", "a history git could not be asked for is unread history, whatever HEAD says"],
   "authors.mjs headState": ["SAYS SO", "asked after the log failed; unasked, as any answer but exit code 1, keeps the history error on the map"],
   "authors.mjs shallowHistory": ["SAYS SO", "a count or a root not read leaves the clone shallow with that part null"],
-  "changeset.mjs addedRanges": ["SAYS SO", "null, which the check words as ranges that could not be read and the stop hook reads as nothing to ask"],
+  "changeset.mjs gainedByFile": ["SAYS SO", "null, which the check words as ranges that could not be read and the stop hook reads as nothing to ask"],
   "changeset.mjs changedFiles": ["SAYS SO", "not readable, and the check says the diff could not be read"],
   "changeset.mjs pendingPaths": ["SAYS SO", "null, which the check words as pending edits it could not list and the stop hook reads as nothing to ask"],
   "cochange-walk.mjs startCochange": ["SAYS SO", "a null tree beside the walk, which the record states as a tree that could not be read"],
@@ -156,6 +156,8 @@ const UNASKED_HANDLED = {
   "check.mjs remoteSha": ["SAYS SO", "no commit to fetch, then the caveat that the base could not be fetched"],
   "check.mjs resolveBase": ["SAYS SO", "the shallow fetch: not fetched is the next candidate, then the same caveat"],
   "check.mjs trackedFiles": ["STOP", "passes the could-not-ask on; a listing git refused is read as a test being there and declines the placement"],
+  "commands.mjs refreshLines": ["NOTHING DONE", "no line that git tracks the map, and a failed refresh is still said"],
+  "commands.mjs runScan": ["NOTHING DONE", "the map is written either way, and the line about keeping it out of a commit, or the reason no refresh pins here, is left out"],
   "corpus.mjs lsFiles": ["STOP", "hands the stream's rejection to its caller, Unasked where git left no exit code"],
   "corpus.mjs rootAttributes": ["STOP", "throws where git could not be asked; an answer past the byte bound leaves the working tree's file to decide"],
   "history.mjs historyFields": ["SAYS SO", "rejects into the walk's error, which the summary and the record state"],
@@ -168,9 +170,9 @@ const UNASKED_HANDLED = {
   "refresh-run.mjs refreshRepository": ["NOTHING DONE", "reads as outside a checkout's root, and the worker leaves"],
   "refresh-run.mjs remoteTip": ["NOTHING DONE", "no remote named, so fewer candidates and no pin"],
   "refresh-run.mjs stampOf": ["NOTHING DONE", "no stamp, so no scan and no record"],
-  "reuse.mjs gitDir": ["NOTHING DONE", "no git directory, so the stop asks nothing"],
-  "reuse.mjs headMovesFromGit": ["NOTHING DONE", "no moves read, so no commit is charged to the turn"],
-  "reuse.mjs pendingChange": ["NOTHING DONE", "a checkout whose attributes git could not be asked for asks nothing, and the others are still read"],
+  "session-change.mjs gitDir": ["NOTHING DONE", "no git directory, so the stop asks nothing"],
+  "session-change.mjs headMovesFromGit": ["NOTHING DONE", "no moves read, so no commit is charged to the turn"],
+  "session-change.mjs gitChange": ["NOTHING DONE", "a checkout whose attributes git could not be asked for asks nothing, and the others are still read"],
 };
 
 test("outside git.mjs git is asked by the kind of question, and what carries on through unaskedAs, a stream's rejection or a test of Unasked is listed", () => {
@@ -238,19 +240,26 @@ test("a slot's shape is one module that reads nothing of a repository, and the s
   assert.equal(reachedFrom("scan.mjs", edges).has("render.mjs"), false, "scan.mjs reaches render.mjs");
 });
 
-test("the grammar deciding what a branch introduced reaches no git, no child and no disk, and only the check reaches it", () => {
+test("the grammar deciding what a branch introduced reaches no git, no child and no disk, and only the judge reaches it", () => {
   // The identity of a site was pinned by comments in four other test files,
   // one citing a line that had moved, because the rule had no interface of its
   // own: the only way to run it was a repository committed twice. A leaf with a
   // namesake test is the fix, and it stays a leaf only while nothing but the
-  // check imports it and it imports nothing that reads a repository.
+  // judge imports it and it imports nothing that reads a repository.
   const edges = graph();
   const reached = reachedFrom("introduced.mjs", edges);
   for (const module of ["git.mjs", "child.mjs", "corpus.mjs", "revision.mjs", "check.mjs"]) {
     assert.equal(reached.has(module), false, `introduced.mjs reaches ${module}`);
   }
   const importers = [...edges].filter(([, deps]) => deps.includes("introduced.mjs")).map(([file]) => file);
-  assert.deepEqual(importers, ["check.mjs"]);
+  assert.deepEqual(importers, ["judge.mjs"]);
+});
+
+test("the check and the end of a turn judge a file through one module", () => {
+  // A second judge would drift from the first, and a session would be told to change a line the check passes.
+  const edges = graph();
+  const importers = [...edges].filter(([, deps]) => deps.includes("judge.mjs")).map(([file]) => file).sort();
+  assert.deepEqual(importers, ["check.mjs", "session-judge.mjs"]);
 });
 
 test("the change set reaches no parser, no dimension and no writer, and the Stop hook does not load the check", () => {
@@ -261,12 +270,14 @@ test("the change set reaches no parser, no dimension and no writer, and the Stop
   for (const module of ["parse.mjs", "dimensions.mjs", "render.mjs", "write.mjs", "check.mjs"]) {
     assert.equal(reached.has(module), false, `changeset.mjs reaches ${module}`);
   }
-  assert.equal(reachedFrom("reuse.mjs", edges).has("check.mjs"), false, "reuse.mjs reaches check.mjs");
+  for (const module of ["check.mjs", "judge.mjs", "parse.mjs", "session-judge.mjs"]) {
+    assert.equal(reachedFrom("stop.mjs", edges).has(module), false, `stop.mjs reaches ${module}`);
+  }
 });
 
 test("the change set and the Stop hook reach no dimension module at all", () => {
   const edges = graph();
-  for (const from of ["changeset.mjs", "reuse.mjs"]) {
+  for (const from of ["changeset.mjs", "stop.mjs"]) {
     const dims = [...reachedFrom(from, edges)].filter((file) => file.startsWith("dimensions"));
     assert.deepEqual(dims, [], `${from} reaches ${dims.join(", ")}`);
   }
@@ -358,12 +369,12 @@ test("a row is run through hit collection alone, by the scan, the check and the 
 
 // The filename row's sentence was rebuilt in the check from the template
 // alone, skipping the two rules `claimFor` carries, and C25 records that
-// duplication producing a defect once. The check words every learned row
+// duplication producing a defect once. The judge words every learned row
 // through its owner now.
-test("the check words a learned row's claim through its owner", () => {
-  const src = scan(readFileSync(join(LIB, "check.mjs"), "utf8"));
+test("the judge words a learned row's claim through its owner", () => {
+  const src = scan(readFileSync(join(LIB, "judge.mjs"), "utf8"));
   const naming = /import \{([^}]*)\} from "\.\/dimensions-naming\.mjs"/.exec(src);
-  assert.ok(naming, "check.mjs imports the naming registry");
+  assert.ok(naming, "judge.mjs imports the naming registry");
   const names = naming[1].split(",").map((s) => s.trim());
   assert.ok(names.includes("claimFor"), names.join(", "));
   assert.ok(!names.includes("fillClass"), "the template is filled by its owner, not here");
@@ -836,7 +847,7 @@ test("a hook verb loads none of the scan, the check or the parser", () => {
   // of the heavy modules, no oxc, and the echo's exact static list. A hook runs
   // on every tool call, and the binary once imported every command up front,
   // oxc's native binding among them.
-  for (const verb of ["echo", "notice", "reuse", "refresh"]) {
+  for (const verb of ["echo", "notice", "allow", "reuse", "refresh"]) {
     const reached = armReach(verb, { lazy: true });
     assert.ok(reached.has("payload.mjs"), `${verb}: the binary's own imports were not read`);
     for (const heavy of ["scan.mjs", "parse.mjs", "walk.mjs", "dimensions.mjs", "reduce.mjs", "check.mjs"]) {
@@ -847,11 +858,17 @@ test("a hook verb loads none of the scan, the check or the parser", () => {
   }
   assert.deepEqual([...armReach("echo")].sort(), ECHO_LOADS);
   // The other arms by count, before any lazy import and with each followed (A100).
-  const sizes = (opts) => Object.fromEntries(["echo", "notice", "reuse", "refresh"].map((verb) => [verb, armReach(verb, opts).size]));
-  assert.deepEqual(sizes(), { echo: 14, notice: 14, reuse: 14, refresh: 32 });
-  assert.deepEqual(sizes({ lazy: true }), { echo: 45, notice: 45, reuse: 45, refresh: 32 });
+  const sizes = (opts) => Object.fromEntries(["echo", "notice", "allow", "reuse", "refresh"].map((verb) => [verb, armReach(verb, opts).size]));
+  assert.deepEqual(sizes(), { echo: 14, notice: 14, allow: 14, reuse: 14, refresh: 35 });
+  assert.deepEqual(sizes({ lazy: true }), { echo: 56, notice: 56, allow: 56, reuse: 56, refresh: 35 });
   assert.ok(armReach("notice", { lazy: true }).has("precedent.mjs"), "the notice's lazy import was not followed");
-  assert.ok(armReach("reuse", { lazy: true }).has("reuse.mjs"), "the reuse check's lazy import was not followed");
+  assert.ok(armReach("reuse", { lazy: true }).has("stop.mjs"), "the stop's lazy import was not followed");
+  // The refresh's worker is started by every session start, and most find the map current: the scan loads with the first one it runs.
+  const worker = armReach("refresh-run");
+  for (const heavy of ["commands.mjs", "scan.mjs", "parse.mjs", "walk.mjs", "dimensions.mjs", "reduce.mjs", "check.mjs", "write.mjs"]) {
+    assert.equal(worker.has(heavy), false, `refresh-run loads ${heavy} before it has a scan to run`);
+  }
+  assert.ok(armReach("refresh-run", { lazy: true }).has("scan.mjs"), "the worker's lazy import was not followed");
   // The find arm: the index reader and the query side, and none of the scan behind the other commands,
   // since the reuse check's reason sends the subagent to it up to three times per ask (A124).
   const find = armReach("find", { lazy: true });

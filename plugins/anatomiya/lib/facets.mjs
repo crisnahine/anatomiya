@@ -13,8 +13,8 @@
  * its own the moment it has answered, so there is no second pass to run this
  * in. What is kept is this object, a few strings per file.
  */
-import { walk, isFunctionLike } from "./walk.mjs";
-import { commentAbove, docLine, lineAt, lineStarts, paramsText, symbol } from "./symbols.mjs";
+import { walk, isFunctionLike, value } from "./walk.mjs";
+import { commentAbove, docLine, GIVES_A_VALUE, lineAt, lineStarts, paramsText, symbol, wordOf } from "./symbols.mjs";
 import { constName, args } from "./ruby-walk.mjs";
 import { MINITEST_NAME } from "./test-shape.mjs";
 
@@ -165,10 +165,52 @@ function visitorOf(node, done) {
   return visitor;
 }
 
+const MAKES_A_VALUE = new RegExp(`^(?:${GIVES_A_VALUE})$`);
+const WRAPPERS_MOST = 4;
+
+/** Whether `callee` is a method of what another call made, `z.string().refine`, which goes on building that value. */
+function buildsOn(callee) {
+  let at = callee.type === "MemberExpression" ? value(callee.object) : null;
+  while (at?.type === "MemberExpression") at = value(at.object);
+  return at?.type === "CallExpression" || at?.type === "NewExpression";
+}
+
+/**
+ * The function a binding holds, as `{ fn, takes }`, or null where this can tell of none: one written in place, or one
+ * handed to a call that wraps it, `memo(forwardRef((props, ref) => ...))`. `takes` says whether its parameters are the
+ * wrapper's too, which holds of a first argument alone: `memo(Row, (prev, next) => ...)` takes no `prev`, and the
+ * empty list of `lazy(() => import("./Page"))` says nothing of the page.
+ */
+function functionOf(node, wrappers = WRAPPERS_MOST, wrapped = false) {
+  const made = value(node);
+  if (!made) return null;
+  if (isFunctionLike(made)) return { fn: made, takes: !wrapped || made.params.length > 0 };
+  if (made.type !== "CallExpression" || wrappers === 0 || buildsOn(made.callee)) return null;
+  const called = made.callee.property?.name ?? made.callee.name;
+  if (MAKES_A_VALUE.test(called)) return null;
+  // `Object.assign(fn, { Item })` is its first argument, whatever else it is given.
+  for (const [i, arg] of (called === "assign" ? made.arguments.slice(0, 1) : made.arguments).entries()) {
+    const held = functionOf(arg, wrappers - 1, true);
+    if (held !== null) return { fn: held.fn, takes: held.takes && i === 0 };
+  }
+  return null;
+}
+
+/** What `res.json`, `View.prototype.lookup` or `$.fn.modal` is written on, as its parts, or null where any part is computed. */
+function ownerOf(member) {
+  const parts = [];
+  let at = member.object;
+  for (; at?.type === "MemberExpression" && !at.computed && at.property.type === "Identifier"; at = at.object) parts.unshift(at.property.name);
+  if (at?.type !== "Identifier") return null;
+  if (parts.at(-1) === "prototype") parts.pop();
+  return [at.name, ...parts];
+}
+
 /**
  * `program` for the walk, `module` for the parser's own record of the imports
  * and exports it saw. The record is already built and was being discarded.
- * `source`, the text the tree was read off, asks for the file's `symbols`.
+ * `source`, the text the tree was read off, asks for the file's `symbols`; in a `component`'s script a call is read as
+ * the state it makes, `createQuery(() => ...)` or `computed(() => ...)`, and as no function.
  *
  * Its own walk, ahead of the rows', because the facets choose which rows the
  * file gets. It costs 502ms of `parseFile` beside the rows' 4,269ms on
@@ -177,7 +219,7 @@ function visitorOf(node, done) {
  * a file on this repository walks 25, and its workers' CPU rose 9% there with
  * the scan's wall flat.
  */
-export function jsFacets({ program, module: mod, source = null }) {
+export function jsFacets({ program, module: mod, source = null, component = false }) {
   const imports = [];
   // Which of the entries above still run: a statement where every specifier is
   // `isType` (an `import type`, or every named specifier carrying `type`)
@@ -240,11 +282,28 @@ export function jsFacets({ program, module: mod, source = null }) {
   const helpers = [];
   const symbols = [];
   const starts = source === null ? null : lineStarts(source);
-  const define = (id, kind, at, fn = null, container = null) => {
+  const functionIn = (node) => functionOf(node, component ? 0 : WRAPPERS_MOST);
+  const define = (id, kind, at, fn = null, container = null, documented = at) => {
     if (starts === null || typeof id?.name !== "string") return;
     const line = lineAt(starts, at.start);
     const params = fn?.params ? `(${fn.params.length ? source.slice(fn.params[0].start, fn.params.at(-1).end) : ""})` : null;
-    symbols.push(symbol(id.name, kind, line, container, paramsText(params), docLine(commentAbove(source, starts, line))));
+    symbols.push(symbol(id.name, kind, line, container, paramsText(params), docLine(commentAbove(source, starts, lineAt(starts, documented.start)))));
+  };
+  // `res.json = function (obj) {}` gives an object a method, and `exports.f = () => {}` defines `f` as surely as a
+  // declaration does. A module's whole export has no name of its own.
+  const defineAssigned = (statement) => {
+    const lefts = [];
+    let right = statement.expression;
+    for (; right.type === "AssignmentExpression" && right.operator === "="; right = right.right) lefts.push(right.left);
+    const made = lefts.length ? functionIn(right) : null;
+    if (made === null) return;
+    for (const left of lefts) {
+      if (left.type !== "MemberExpression" || left.computed) continue;
+      const exported = cjsTarget(left);
+      const owner = exported === null ? ownerOf(left) : null;
+      if (exported) define(left.property, "fn", left, made.takes ? made.fn : null, null, statement);
+      else if (owner !== null) define(left.property, "method", left, made.takes ? made.fn : null, wordOf(owner), statement);
+    }
   };
 
   const node = (n, ctx) => {
@@ -260,26 +319,24 @@ export function jsFacets({ program, module: mod, source = null }) {
     }
 
     // A method of a class the module itself declares, by a name a caller can write: not `[key]` or `#hidden`.
-    // `handleOpen = (event) => {}` is how a class written for React declares one.
-    const method = (n.type === "MethodDefinition" && n.kind === "method") || (n.type === "PropertyDefinition" && n.value && isFunctionLike(n.value));
-    if (method && !n.computed && n.key?.type !== "PrivateIdentifier" && ctx.stack.length === 1 && ctx.cls?.id) {
-      define(n.key, "method", n, n.value, ctx.cls.id.name);
+    // `handleOpen = (event) => {}` is how a class written for React declares one, and `onScroll = debounce(() => {})` another.
+    if (((n.type === "MethodDefinition" && n.kind === "method") || n.type === "PropertyDefinition") && !n.computed && n.key?.type !== "PrivateIdentifier" && ctx.stack.length === 1 && ctx.cls?.id) {
+      const made = n.type === "MethodDefinition" ? { fn: n.value, takes: true } : functionIn(n.value);
+      if (made !== null) define(n.key, "method", n, made.takes ? made.fn : null, ctx.cls.id.name);
     }
 
     // Everything below is a claim about the module's own top level, and
     // `enclosing` is null there and nowhere else.
     if (ctx.enclosing !== null) return;
 
-    if (n.type === "ExpressionStatement" && n.expression?.type === "AssignmentExpression" && isFunctionLike(n.expression.right)) {
-      // `exports.f = function () {}` and `module.exports.f = () => {}` define `f` as surely as a declaration does.
-      const left = n.expression.left;
-      const host = left?.object?.type === "MemberExpression" ? left.object.property?.name === "exports" && left.object.object?.name === "module" : left?.object?.name === "exports";
-      if (left?.type === "MemberExpression" && !left.computed && host) define(left.property, "fn", n, n.expression.right);
-    }
+    if (n.type === "ExpressionStatement") defineAssigned(n);
     if (n.type === "FunctionDeclaration") define(n.id, "fn", n, n);
     else if (n.type === "ClassDeclaration") define(n.id, "class", n);
     else if (n.type === "TSInterfaceDeclaration" || n.type === "TSTypeAliasDeclaration" || n.type === "TSEnumDeclaration") define(n.id, "type", n);
-    else if (n.type === "VariableDeclarator" && n.id?.type === "Identifier" && n.init && isFunctionLike(n.init)) define(n.id, "fn", n, n.init);
+    else if (n.type === "VariableDeclarator" && n.id?.type === "Identifier") {
+      const made = functionIn(n.init);
+      if (made !== null) define(n.id, "fn", n, made.takes ? made.fn : null);
+    }
 
     if (n.type === "VariableDeclarator" && n.init?.type === "CallExpression" && n.init.callee?.name === "require") {
       const m = stringValue(n.init.arguments?.[0]);

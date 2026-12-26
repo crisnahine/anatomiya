@@ -39,7 +39,8 @@ import { isSource } from "../plugins/anatomiya/lib/corpus.mjs";
 import { hasInstall } from "../plugins/anatomiya/lib/semantic.mjs";
 import { byCode } from "../plugins/anatomiya/lib/paths.mjs";
 import { underArea } from "../plugins/anatomiya/lib/areas.mjs";
-import { LANGUAGES, assertKeyed, familyOf, language } from "../plugins/anatomiya/lib/langs.mjs";
+import { isTextKind, textKind } from "../plugins/anatomiya/lib/dimensions-naming.mjs";
+import { LANGUAGES, assertKeyed, familyOf, hostedBy, language, lexicalFactsOf } from "../plugins/anatomiya/lib/langs.mjs";
 import { CLASSES } from "../plugins/anatomiya/lib/stems.mjs";
 import { rowByKey } from "../plugins/anatomiya/lib/registry.mjs";
 import { FACTS_PATH, FACTS_SCHEMA, factsAt, readRecord } from "../plugins/anatomiya/lib/facts.mjs";
@@ -246,20 +247,28 @@ const langsOf = (key) => rowByKey(key)?.langs ?? [];
 // Null where the language has no class to give a base.
 //
 // The seven languages tree-sitter reads state neither of those rows, so each
-// also holds one function per side of the rows it is asked: `undocumented` and
-// `documented` a public one without and with its doc comment, `untyped` and
-// `typed` one without and with a return type, `swallowed` a handler that binds
+// also holds one function per side the check judges of the rows it is asked:
+// `undocumented` a public one without its doc comment, `untyped` and `typed`
+// one without and with a return type, `swallowed` a handler that binds
 // the error and reads nothing of it, `printed` one that writes to the console.
 // Absent where no such row lists the language.
 const JS_PROBE = { comment: "// e2e probe\n", subclass: "class ZzProbe extends NotTheBase {}\n" };
+
+/** A probe for a language read lexically: a comment in its own first marker, and no class, since `type_base` is no row a probe breaks. */
+function lexicalProbe(id) {
+  const { line, block } = lexicalFactsOf(id);
+  const [open, close] = line?.length ? [line[0]] : block[0];
+  return { comment: close ? `${open} e2e probe ${close}\n` : `${open} e2e probe\n`, subclass: null };
+}
+
 const PROBES = {
+  ...Object.fromEntries(hostedBy("lexical").map((id) => [id, lexicalProbe(id)])),
   js: JS_PROBE,
   ruby: { comment: "# e2e probe\n", subclass: "class ZzProbe < NotTheBase\nend\n" },
   python: {
     comment: "# e2e probe\n",
     subclass: "class ZzProbe(NotTheBase):\n    pass\n",
     undocumented: "def zz_probe() -> int:\n    return 1\n",
-    documented: 'def zz_probe() -> int:\n    """Probe."""\n    return 1\n',
     untyped: 'def zz_probe():\n    """Probe."""\n    return 1\n',
     typed: 'def zz_probe() -> int:\n    """Probe."""\n    return 1\n',
     printed: 'def zz_probe() -> int:\n    """Probe."""\n    print("zz")\n    return 1\n',
@@ -269,7 +278,6 @@ const PROBES = {
     comment: "<?php\n// e2e probe\n",
     subclass: "<?php\n\nclass ZzProbe extends NotTheBase\n{\n}\n",
     undocumented: "<?php\n\nfunction zz_probe(): int\n{\n    return 1;\n}\n",
-    documented: "<?php\n\n/** Probes. */\nfunction zz_probe(): int\n{\n    return 1;\n}\n",
     untyped: "<?php\n\n/** Probes. */\nfunction zz_probe()\n{\n    return 1;\n}\n",
     typed: "<?php\n\n/** Probes. */\nfunction zz_probe(): int\n{\n    return 1;\n}\n",
     swallowed: "<?php\n\n/** Probes. */\nfunction zz_probe(): int\n{\n    try {\n        return 1;\n    } catch (\\Exception $e) {\n        return 2;\n    }\n}\n",
@@ -279,14 +287,12 @@ const PROBES = {
     comment: "// e2e probe\npackage zzprobe\n",
     subclass: null,
     undocumented: "package zzprobe\n\nfunc ZzProbe() {}\n",
-    documented: "package zzprobe\n\n// ZzProbe probes.\nfunc ZzProbe() {}\n",
     printed: "package zzprobe\n\n// ZzProbe probes.\nfunc ZzProbe() {\n\tfmt.Println(\"zz\")\n}\n",
   },
   java: {
     comment: "// e2e probe\n",
     subclass: "class ZzProbe extends NotTheBase {}\n",
     undocumented: "public class ZzProbe {\n    public void probe() {}\n}\n",
-    documented: "public class ZzProbe {\n    /** Probes. */\n    public void probe() {}\n}\n",
     swallowed: "class ZzProbe {\n    void probe() {\n        try {\n            run();\n        } catch (Exception e) {\n            return;\n        }\n    }\n}\n",
     printed: "class ZzProbe {\n    void probe() {\n        System.out.println(\"zz\");\n    }\n}\n",
   },
@@ -294,7 +300,6 @@ const PROBES = {
     comment: "// e2e probe\n",
     subclass: "class ZzProbe : NotTheBase {}\n",
     undocumented: "public class ZzProbe\n{\n    public void Probe() { }\n}\n",
-    documented: "public class ZzProbe\n{\n    /// <summary>Probes.</summary>\n    public void Probe() { }\n}\n",
     printed: "public class ZzProbe\n{\n    /// <summary>Probes.</summary>\n    public void Probe() { Console.WriteLine(\"zz\"); }\n}\n",
     swallowed: "public class ZzProbe\n{\n    /// <summary>Probes.</summary>\n    public void Probe()\n    {\n        try { Run(); }\n        catch (Exception error) { return; }\n    }\n}\n",
   },
@@ -302,26 +307,37 @@ const PROBES = {
     comment: "// e2e probe\n",
     subclass: null,
     undocumented: "pub fn zz_probe() {}\n",
-    documented: "/// Probes.\npub fn zz_probe() {}\n",
     printed: "/// Probes.\npub fn zz_probe() {\n    println!(\"zz\");\n}\n",
   },
   kotlin: {
     comment: "// e2e probe\n",
     subclass: "class ZzProbe : NotTheBase()\n",
     undocumented: "fun zzProbe() {}\n",
-    documented: "/** Probes. */\nfun zzProbe() {}\n",
     printed: "/** Probes. */\nfun zzProbe() {\n    println(\"zz\")\n}\n",
     swallowed: "/** Probes. */\nfun zzProbe() {\n    try {\n        run()\n    } catch (e: Exception) {\n        return\n    }\n}\n",
   },
 };
 
-// The rows a function breaks, in the order they are tried, each with the body that breaks its claim and the one that breaks its inverse.
+// The rows a function breaks, in the order they are tried, each with the body that breaks its claim and the one that
+// breaks its inverse. The doc comment rows have none of the second: no documented function breaks a sentence.
 const SITE_PROBES = {
-  public_doc_comment: { claim: "undocumented", counter: "documented" },
+  public_doc_comment: { claim: "undocumented" },
   declared_return_type: { claim: "untyped", counter: "typed" },
   caught_error_used: { claim: "swallowed" },
   logger_over_print: { claim: "printed" },
+  function_doc_comment: { claim: "undocumented" },
 };
+
+// The function a doc comment row is broken with, in the languages read lexically that a corpus is likeliest to hold.
+const DOC_PROBES = {
+  c: "int zz_probe(void) {\n  return 1;\n}\n",
+  cpp: "int zz_probe() {\n  return 1;\n}\n",
+  dart: "int zzProbe() {\n  return 1;\n}\n",
+  lua: "function zz_probe()\n  return 1\nend\n",
+  shell: "zz_probe() {\n  :\n}\n",
+  swift: "func zzProbe() -> Int {\n  1\n}\n",
+};
+for (const [id, body] of Object.entries(DOC_PROBES)) PROBES[id].undocumented = body;
 
 assertKeyed("PROBES", PROBES, [...new Set(LANGUAGES.map((l) => l.family))]);
 
@@ -333,9 +349,11 @@ export function probeBody(ext, key, kind = null) {
   return kind === "jsx" && probe === JS_PROBE ? "// e2e probe\nexport const ZzProbeElement = () => <div />\n" : probe.comment;
 }
 
-/** The area's own commonest extension that the row speaks and a check opens. */
-function extFor(area, key) {
-  const langs = langsOf(key);
+/** The area's own commonest extension that the row speaks and a check opens, of the kind of file it was learned over. */
+function extFor(area, key, kind = null) {
+  const asText = hostedBy("lexical");
+  const learnedOver = (lang) => kind === null || (asText.includes(lang) ? textKind(lang) === kind : !isTextKind(kind));
+  const langs = langsOf(key).filter(learnedOver);
   const exts = (area.kinds && area.kinds.exts) || [];
   return exts.map(([ext]) => ext).find((ext) => isSource(`f${ext}`) && langs.includes(language(`f${ext}`))) ?? null;
 }
@@ -359,7 +377,7 @@ export function probePlan(facts) {
       if (!d || !rendersAsDirective(d)) continue;
       if (typeof d.learned !== "string" || d.learned === "") continue;
       if (key === "file_naming_case" && !CLASSES.includes(d.learned)) continue;
-      const ext = extFor(area, key);
+      const ext = extFor(area, key, d.learnedKind ?? null);
       if (ext === null) continue;
 
       const stem = key === "file_naming_case" ? STEM[OTHER_CLASS[d.learned]] : "zzprobe";
@@ -372,9 +390,9 @@ export function probePlan(facts) {
 }
 
 /**
- * One function that breaks a row of the seven languages where an area states
- * one, on the side it states: where functions carry a doc comment an
- * undocumented one, and where they carry none a documented one.
+ * One function that breaks a row of `SITE_PROBES` where an area states
+ * one, on the side it states: where functions declare what they return an
+ * untyped one, and where they declare nothing a typed one.
  */
 function siteProbePlan(facts) {
   for (const area of facts.areas) {
@@ -427,6 +445,11 @@ export function cochangeCell(plan, report = null) {
 /** The paths the report's findings name, and nothing off the rest of it. */
 export function findingPaths(report) {
   return report.findings.map((f) => f.path);
+}
+
+/** Whether the row the probe was built to break is one that names it: another row's finding on the file says nothing of it. */
+export function namesTheProbe(report, plan) {
+  return plan !== null && report.findings.some((f) => f.path === plan.path && f.dimension === plan.dimension);
 }
 
 // --- the report -------------------------------------------------------------
@@ -800,7 +823,7 @@ async function runRepo(name, source, scratchDir, targets) {
     const { report: probeReport, clash } = probeOn("e2e/probe", probePath, plan ? plan.body : "e2e probe\n", "probe");
     if (clash) return { row, problems, head, summary };
     const named = probeReport ? findingPaths(probeReport) : [];
-    row.probe = probeCell(plan, mapped, named.includes(probePath));
+    row.probe = probeCell(plan, mapped, probeReport !== null && namesTheProbe(probeReport, plan));
     if (plan) {
       if (row.probe === "no") fail(`no finding names ${probePath}, and ${plan.dimension} states ${plan.learned} in ${plan.area}`);
     } else if (named.length !== 0) fail(`a markdown file drew ${named.length} finding(s)`);

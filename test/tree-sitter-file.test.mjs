@@ -79,7 +79,9 @@ for (const decl of HOSTED) {
       assert.equal(r.ok, false);
       assert.ok(r.errors >= 1, `errors: ${r.errors}`);
       assert.equal(r.error, `${r.errors} syntax error(s)`);
-      assert.deepEqual(Object.keys(r).sort(), ["error", "errors", "ok", "rel"], "no site and no facet crosses");
+      const { recovered, ...rest } = r;
+      assert.deepEqual(Object.keys(rest).sort(), ["error", "errors", "ok", "rel"], "no site and no facet crosses");
+      assert.notDeepEqual(recovered, [], "a tree that holds no definition says nothing of it");
     });
   }
 
@@ -330,11 +332,30 @@ test("csharp: a file still broken with one branch of its conditionals stays reje
 
   for (const rejected of [r, unbalanced]) {
     assert.equal(rejected.ok, false);
-    assert.deepEqual(Object.keys(rejected).sort(), ["error", "errors", "ok", "rel"]);
+    assert.deepEqual(Object.keys(rejected).sort(), ["error", "errors", "ok", "recovered", "rel"]);
   }
   // The retried tree holds one error and the file as written holds more: the count is the file's.
   assert.equal(r.errors, (await parseTreeFile(broken, "src/A.java", "csharp")).errors);
   assert.ok(r.errors > 1, `errors: ${r.errors}`);
+});
+
+test("a rejected file hands over the definitions its recovered tree holds, where another parse would still fit the budget", async () => {
+  // javac takes an annotation before a varargs mark, and the grammar does not: junit5's `ReflectionUtils` is unread for it.
+  const source = "/** Reads classes. */\npublic class Utils {\n  /** Finds one. */\n  static Object find(Class<?> type, Object @Nullable ... args) { return null; }\n  static int count(int a) { return a; }\n}\n";
+  const at = async (...times) => {
+    let asked = 0;
+    return parseTreeFile(source, "src/Utils.java", "java", { now: () => times[Math.min(asked++, times.length - 1)] });
+  };
+
+  const r = await at(0, 1, 1);
+
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.recovered, [
+    ["Utils", "class", 2, null, null, "Reads classes."],
+    ["find", "method", 4, "Utils", "(Class<?> type, Object @Nullable ... args)", "Finds one."],
+    ["count", "method", 5, "Utils", "(int a)", null],
+  ]);
+  assert.equal("recovered" in (await at(0, RETRY_BUDGET_MS / 2 + 1)), false);
 });
 
 test("csharp: every offset and line in a retried tree is the file's own", async () => {

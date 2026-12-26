@@ -69,3 +69,6 @@ export function notification(id, at, shape = "queue") {
   if (shape === "attachment") return { type: "attachment", timestamp, attachment: { type: "queued_command", prompt: content, origin: { kind: "task-notification" }, timestamp } };
   return { type: "user", isMeta: true, timestamp, message: { role: "user", content } };
 }
+
+/** The last thing a turn says, which a stop follows. */
+export const ended = (at = new Date()) => ({ type: "assistant", timestamp: at.toISOString(), message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Done." }] } });

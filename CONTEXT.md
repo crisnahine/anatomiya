@@ -89,12 +89,12 @@ _Avoid_: merged, collapsed, hidden, dropped
 **Area ceiling**:
 The most areas one map may hold: a sixteenth of the source files, never under 120 and never over
 500. Past it the smallest areas fold first, by file count alone, whatever language they hold and
-whatever they state. An area dropped for counting nothing holds no place: see **give-back**. Under a
-pin the ceiling is the **pinned ceiling**.
+whatever they state. An area that counts nothing holds no place, though a line on its helpers may keep
+it a file: see **give-back**. Under a pin the ceiling is the **pinned ceiling**.
 _Avoid_: area limit, area budget, cap
 
 **Give-back**:
-What happens at the **area ceiling** to the places of areas a scan drops for counting nothing: they
+What happens at the **area ceiling** to the places of areas that count nothing: they
 go back to the areas the fold took last, the last taken first, which is the largest first, in a scan
 and in a pin alike, and never past twice the plain ceiling, the most a pin may name. An area holding
 JavaScript is never one that counts nothing, since the type checker may count there, and a held area
@@ -109,11 +109,23 @@ ceiling for its own corpus is refused.
 _Avoid_: saved ceiling, frozen ceiling, area limit
 
 **Engine**:
-One of the three parser engines a language is routed to: `oxc` for JavaScript, TypeScript and a
-component's script blocks, `prism` for Ruby, and `tree-sitter` for Python, PHP, Go, Java, C#, Rust
-and Kotlin. A language names its engine in its declaration, and `doctor` prints a line for each.
+One of the four parser engines a language is routed to: `oxc` for JavaScript, TypeScript and a
+component's script blocks, `prism` for Ruby, `tree-sitter` for Python, PHP, Go, Java, C#, Rust
+and Kotlin, and `lexical` for the 274 languages read as text. A language names its engine in its declaration, and `doctor` prints a line for each.
 The word has a second meaning: the model and effort a measurement trial ran at.
-_Avoid_: parser (for the three as a set), backend, family
+_Avoid_: parser (for the four as a set), backend, family
+
+**Read as text**:
+How the `lexical` engine reads a language: comments and strings blanked by the language's own marks, then
+definitions found by the words that declare them. There is no tree and no syntax error, so a file it misreads
+says nothing about it. In code and in decision rows the word is `lexical`.
+_Avoid_: regex parser, generic mode
+
+**Shape**:
+What one language's definitions look like to the `lexical` engine: the words that open each kind, where a
+base and a doc comment are written, and what brings another file in. A language with none of its own is read
+by the shared one.
+_Avoid_: grammar, ruleset
 
 **Grammar**:
 The `.wasm` file `tree-sitter` reads one language through: one per language, named after the
@@ -148,14 +160,19 @@ _Avoid_: script tag (for the block), script section, inline script
 **Family**:
 The languages a test may be written in and still answer a source file of another: JavaScript,
 TypeScript, JSX, Vue and Svelte are one family, Ruby is another, and Python, PHP, Go, Java, C#,
-Rust and Kotlin are each a family of one. A test never answers a file of another family.
+Rust, Kotlin and every language read as text are each a family of one. A test answers no file of another
+family, but for two groups whose languages answer one another: C, C++, Objective-C and Objective-C++, and
+Lua with Teal, MoonScript, YueScript and Fennel.
 _Avoid_: engine, ecosystem, stack
 
 **Test tree**:
 A directory whose name puts what is under it among the tests: `test`, `tests`, `spec`,
 `__tests__`, `cypress` and `e2e` for every family, and what a family's own build names one,
 which is a Gradle source set ending in `Test` or named `testFixtures`, a .NET project named `X.Tests` or `X.Test`, and
-a `Test` or `Tests` directory in PHP. Sitting in one does not make a file a test: its name does,
+a `Test` or `Tests` directory in PHP. A language read as text takes names such as `Tests`, `AppTests` and
+`unittests`, and its own beside them, Perl's `t` among them. Nothing under a JVM module's `src/main` is in
+one by its package's name.
+Sitting in one does not make a file a test: its name does,
 or in Rust its place directly under a crate's `tests`, or a `#[test]` in it with a `tests`
 directory anywhere above it. In JavaScript and Ruby a `__tests__` segment, or a path that mirrors
 a source file from inside the tree, makes a test of a file nothing else names one only where the
@@ -172,24 +189,24 @@ _Avoid_: fixture file (for a support file), test helper, non-test
 
 **Producer**:
 A file a test could be written for: source this tool reads that holds something and is no test,
-no story and no declaration file, outside every test tree of its family. The namesake count and
+no story, no declaration file and no build file, outside every test tree of its family, in a language a
+test names: SQL, a Dockerfile and a grammar are named by none. The namesake count and
 the sibling-module count are both taken over producers. The word has a second meaning in a
 **co-change claim**: the class of file whose additions the claim speaks for.
 _Avoid_: source file (for the counted set), trigger, cause
 
 **Namesake test**:
 A test file that answers one source file by carrying its stem. It says that file is tested, and nothing
-about where its root keeps its tests. Always another file: a Rust source file with a `#[test]`
-function **holds its own tests**, has no namesake test, and is counted apart from the files asked for one.
+about where its root keeps its tests. Always another file: a source file with cases in it, a Rust `#[test]`
+function or a Zig `test` block, **holds its own tests**, has no namesake test, and is counted apart from the files asked for one.
 A Python package's `__init__.py` is asked for a test of its directory's name, since the file is the package.
 A root's count of them, `63 of 243 have a namesake test`, is taken over the files a test could be
-written for: source this tool reads that holds something and is no test, no story and no declaration
-file, outside every test tree of its family.
+written for, its **producers**.
 _Avoid_: unit test (for a namesake), matching spec, paired test, sibling test (for a namesake)
 
 **Holds its own tests**:
-Said of a Rust source file with a `#[test]` function in it, in a `mod tests` or beside the code.
-The same attribute in a file under a `tests` directory, or in one named `tests.rs`, makes that file
+Said of a source file whose language lets it hold its own cases: a Rust `#[test]` function, in a `mod tests` or
+beside the code, and the like in Zig, D, Odin, OCaml, Erlang, Nim and Julia. A `#[test]` in a file under a `tests` directory, or in one named `tests.rs`, makes that file
 a test file, and it is not said to hold its own tests. A file that does stays a source file, is
 asked for no namesake test, and is counted in a clause of its own: `34 hold their own tests`.
 _Avoid_: inline test file, self-tested, unit-tested
@@ -197,9 +214,11 @@ _Avoid_: inline test file, self-tested, unit-tested
 **Paired test project**:
 A test tree the language's build ties to one source tree by name and place: a .NET `X.Tests` or
 `X.Test` project with `X`, a Maven or Gradle `src/test`, `<set>Test` or `testFixtures` source set with what sits
-beside it, a PHP `tests` with the `src` or `app` beside it. A test there answers the one source
+beside it, a PHP `tests` with the `src` or `app` beside it, Swift's or Objective-C's `AppTests` with `App`, and in
+any other language read as text a test tree with what is no test beside it. A test there answers the one source
 file of its stem at any depth of the paired tree. Where two source files there carry the stem it
-answers neither, and it answers no file of that name outside the pair. A Python `tests`
+answers neither, unless in a language read as text one's own path is the test's, and it answers no file of
+that name outside the pair. A Python `tests`
 directory beside a package is paired too, and a test in it answers only the path it mirrors. No
 project file is read to find a pair.
 _Avoid_: test module (for the project), companion project, sibling project
@@ -237,7 +256,7 @@ _Avoid_: failed, skipped, error, broken
 **Unread**:
 Said of a file one of the seven `tree-sitter` grammars could not read: its tree holds an ERROR or a
 MISSING node. The file gives no site and no facet, leaves every denominator, and is counted on a
-line of its own. The word says nothing about the file, which may hold a syntax error or syntax the
+line of its own; what definitions the tree still holds go to the code index. The word says nothing about the file, which may hold a syntax error or syntax the
 grammar does not cover. It runs one way only: text the language rejects and the grammar reads clean
 is counted like any other file.
 _Avoid_: unreadable, unparsed, broken, invalid
@@ -417,9 +436,10 @@ _Avoid_: reference, previous run (for the baseline), snapshot
 **Drift**:
 How many files of the map the base has changed since the commit it shares with the pin, counting only
 those whose contents differ from the pin as well: a file the pin holds, or a source file the base added
-to a mapped area, with a rename counted once. A document, a fixture or a generated file beside the
-code moves no claim, so it is no drift. Never measured to the branch tip, or a large branch would
-silence its own findings.
+to a mapped area, with a rename counted once. A document, a fixture, a generated file or a file in a
+language no claim is asked of, such as SQL, moves no claim, so it is no drift, and the share that caps
+severity leaves such files out of the pinned ones too. Never measured to the branch tip, or a large
+branch would silence its own findings.
 _Avoid_: churn, delta, divergence
 
 **Staleness**:
@@ -520,6 +540,12 @@ tests already go, or, for a path a stated **co-change claim**'s producer class h
 adding that kind of file has shipped with, one line per claim. No scan wrote it: it is composed for
 the path in hand, and no area file carries it.
 _Avoid_: warning, hint, directive, message
+
+**Style check**:
+What the end of a turn asks of the lines the session just wrote: which of them break a **claim** the
+map states, by the check's own judge and at its highest severity alone. It shares the `Stop` hook's one
+ask with the reuse check, which asks for a function that already exists.
+_Avoid_: lint, linter, review, end-of-turn check (alone: the hook makes two)
 
 **Batch claim**:
 What one call of a parallel batch leaves, per transcript and map, so that only it delivers the map:

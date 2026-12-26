@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { reachedFrom } from "../plugins/anatomiya/lib/refs.mjs";
+import { parseTreeFile } from "../plugins/anatomiya/lib/tree-sitter-file.mjs";
+import { doublingRatio, LINEAR } from "./growth.mjs";
 
 /** What `reachedFrom` makes of each importer in `records`, keyed by the importer's path. */
 function reached(records, importers) {
@@ -54,6 +56,11 @@ test("a class whose method a file calls is named for the method alone, not twice
   });
 });
 
+test("Rust's `self as` names the module it stands for, and never a thing called self", async () => {
+  const { facets } = await parseTreeFile("use other_crate::{self as other, Thing};\nuse crate::fs::{self as files, read};\n", "src/a.rs", "rust");
+  assert.deepEqual(facets.refs.map((ref) => ref.name), ["Thing", "fs", "read"]);
+});
+
 test("an import of a module names no helper, and what is called on it does", () => {
   const records = new Map([
     ["shop/utils/text.py", read({ defines: ["slugify"] })],
@@ -104,4 +111,26 @@ test("a Go import in a repository with no go.mod names no package of its own", (
     ["cmd/main.go", read({ refs: [{ name: "errors.Wrap", dir: "github.com/pkg/errors", lookup: "Wrap" }] })],
   ]);
   assert.deepEqual(reached(records, ["cmd/main.go"]), { "cmd/main.go": [] });
+});
+
+test("a name many files declare, each in a namespace of its own, costs no more to look up from each", () => {
+  // phpstan's rules keep thousands of files to test on, each with a `foo` of its own and a call of it, and half the
+  // classes of a C# repository have an `Add` where one extension method is called that.
+  const php = (i) => [[`tests/data/C${i}.php`, read({ namespace: `Rule${i}`, globals: ["foo"], defines: ["foo"], refs: [{ name: "foo", global: "foo" }] })]];
+  const csharp = (i) => [
+    [`src/C${i}.cs`, read({ namespace: `Lib.N${i}`, defines: [`C${i}`, "Add"] })],
+    [`src/U${i}.cs`, read({ namespace: "App", usings: [], defines: [`U${i}`], refs: [{ name: "Add", extension: "Add", args: 1 }] })],
+  ];
+  const extension = ["src/Ext.cs", read({ namespace: "App", defines: ["Ext", "Add"], extensions: { Add: [[1, 1]] } })];
+  for (const [lang, of, more] of [["php", php, []], ["csharp", csharp, [extension]]]) {
+    const ratio = doublingRatio((n) => {
+      const rows = [...more, ...Array.from({ length: n }, (_, i) => of(i)).flat()];
+      return () => {
+        const records = new Map(rows);
+        const corpus = new Set(records.keys());
+        for (const [rel, r] of records) if (r.facets.refs) reachedFrom(rel, r, corpus, records);
+      };
+    }, 1000);
+    assert.ok(ratio < LINEAR, `${lang}: twice the files took ${ratio.toFixed(2)} times as long`);
+  }
 });

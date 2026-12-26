@@ -31,6 +31,7 @@ import {
   EXTRACTORS,
   assertKeyed,
   hostedBy,
+  idSet,
 } from "../plugins/anatomiya/lib/langs.mjs";
 
 import { scriptBlocks } from "../plugins/anatomiya/lib/script-blocks.mjs";
@@ -66,7 +67,7 @@ test("a language tree-sitter reads declares its extensions, one grammar named af
 });
 
 test("an engine says what its rejecting a file means: the language's own parser, or a grammar that covers less", () => {
-  assert.deepEqual(Object.fromEntries(Object.values(ENGINES).map((e) => [e.id, e.rejects])), { oxc: "syntax", prism: "syntax", "tree-sitter": "grammar" });
+  assert.deepEqual(Object.fromEntries(Object.values(ENGINES).map((e) => [e.id, e.rejects])), { oxc: "syntax", prism: "syntax", "tree-sitter": "grammar", lexical: "text" });
 });
 
 test("only C# is retried with one branch of its conditionals, and the retry is asked of the path", () => {
@@ -104,7 +105,7 @@ test("only Go says the repository root is a package of its own, and discovery as
     assert.equal(decl.rootPackage, decl.id === "go", decl.id);
     assert.equal(rootIsPackage(decl.id), decl.id === "go", decl.id);
   }
-  assert.equal(rootIsPackage("cobol"), false, "an id nothing declares is no package at the root");
+  assert.equal(rootIsPackage("no-such-language"), false, "an id nothing declares is no package at the root");
   // B21: read off the declaration, so the module that makes the area spells no language id.
   const areas = readFileSync(new URL("../plugins/anatomiya/lib/areas.mjs", import.meta.url), "utf8");
   assert.deepEqual(areas.match(/["'`](?:python|php|go|java|csharp|rust|kotlin|vue|svelte|ruby|js|jsx)["'`]/g), null);
@@ -183,15 +184,15 @@ test("only .js and .cjs may run under Node's own CommonJS wrapper", () => {
   for (const ext of EXT_BY_LANG.ruby) assert.equal(mayBeCommonJS(`app/a.${ext}`), false, `.${ext}`);
 });
 
-test("the registry declares twelve languages, frozen, in engine-group order", () => {
+test("the registry declares the twelve languages a parser reads, then those read lexically, frozen, in engine-group order", () => {
   assert.deepEqual(
     LANGUAGES.map((l) => l.id),
-    ["js", "jsx", "vue", "svelte", "ruby", "python", "php", "go", "java", "csharp", "rust", "kotlin"]
+    ["js", "jsx", "vue", "svelte", "ruby", "python", "php", "go", "java", "csharp", "rust", "kotlin", ...hostedBy("lexical")]
   );
   for (const decl of LANGUAGES) assert.ok(Object.isFrozen(decl), decl.id);
 });
 
-test("language answers by extension, then whole filename, then the fallback", () => {
+test("language answers by whole filename, then extension, then the fallback", () => {
   for (const decl of LANGUAGES) {
     for (const ext of decl.exts) assert.equal(language(`src/a.${ext}`), decl.id, `.${ext}`);
     for (const name of decl.filenames) {
@@ -199,6 +200,8 @@ test("language answers by extension, then whole filename, then the fallback", ()
       assert.equal(language(`sub/${name}`), decl.id, `sub/${name}`);
     }
   }
+  // The name is asked first: GLSL writes `.frag`, and this is a makefile.
+  assert.equal(language("Makefile.frag"), "makefile");
   // Matched whole, so a lockfile is not its Gemfile.
   assert.equal(language("Gemfile.lock"), "js");
   // A basename that is only a known extension is that extension's language,
@@ -232,7 +235,8 @@ test("every language names the family a test of it may be written in", () => {
   assert.equal(familyOf("ruby"), "ruby");
   // Seven languages on one engine, and a Go test is no test of a Python file.
   for (const id of TREE_SITTER) assert.equal(familyOf(id), id, id);
-  assert.throws(() => familyOf("swift"), /swift/);
+  for (const id of hostedBy("lexical")) assert.equal(familyOf(id), id, id);
+  assert.throws(() => familyOf("no-such-language"), /no-such-language/);
 });
 
 test("only the two component languages name a script extractor", () => {
@@ -308,7 +312,7 @@ test("a scratch name routes back to its own declaration", () => {
 });
 
 test("an undeclared id refuses loudly", () => {
-  assert.throws(() => declOf("swift"), /swift/);
+  assert.throws(() => declOf("no-such-language"), /no-such-language/);
 });
 
 test("a declaration retrying a commonjs wrapper for an extension it does not own refuses to load", () => {
@@ -334,7 +338,7 @@ test("every engine says what runs it and what to do when it is not there", () =>
   // The two facts the readiness probe branches on. A row missing either was
   // the whole defect: an absent Ruby was answered with the npm sentence.
   for (const engine of Object.values(ENGINES)) {
-    assert.ok(engine.host === "node" || engine.host === "interpreter", `${engine.id} hosts nowhere`);
+    assert.ok(["node", "interpreter", "plugin"].includes(engine.host), `${engine.id} hosts nowhere`);
     assert.equal(typeof engine.remedy, "string", engine.id);
     assert.ok(engine.remedy.length > 0, `${engine.id} declares an empty remedy`);
   }
@@ -383,6 +387,7 @@ test("a registry with no fallback, or with two, is refused by that name where th
   const source = readFileSync(new URL("../plugins/anatomiya/lib/langs.mjs", import.meta.url), "utf8");
   assert.equal(source.split("fallback: true,").length, 2, "one declaration claims the fallback");
   writeFileSync(join(dir, "langs.mjs"), source.replace("fallback: true,", "fallback: false,"));
+  writeFileSync(join(dir, "lexical-languages.json"), readFileSync(new URL("../plugins/anatomiya/lib/lexical-languages.json", import.meta.url)));
   const run = spawnSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(pathToFileURL(join(dir, "langs.mjs")).href)});`], { encoding: "utf8" });
 
   assert.notEqual(run.status, 0);
@@ -402,7 +407,8 @@ test("the engine a language routes to is read off its declaration", () => {
   assert.equal(engineOf("svelte"), "oxc");
   assert.equal(engineOf("ruby"), "prism");
   for (const id of TREE_SITTER) assert.equal(engineOf(id), "tree-sitter", id);
-  assert.throws(() => engineOf("swift"), /swift/);
+  for (const id of ["c", "cpp", "swift", "dart", "elixir", "cobol"]) assert.equal(engineOf(id), "lexical", id);
+  assert.throws(() => engineOf("no-such-language"), /no-such-language/);
 });
 
 test("the sentence for an absent stripper names the module the engine declares", () => {
@@ -476,11 +482,18 @@ test("a table keyed by language is refused where it leaves out a language it is 
   assert.throws(() => assertKeyed("T", {}, ["constructor"]), /T has no entry for constructor/);
 });
 
+test("a set of languages is refused where it loads for an id no language it may hold has", () => {
+  assert.deepEqual([...idSet("S", ["lua", "zig"])], ["lua", "zig"]);
+  assert.throws(() => idSet("S", ["lua", "zigg"]), /^Error: S holds zigg, which nothing asks it about$/);
+  assert.throws(() => idSet("S", ["go"]), /S holds go/, "a language read by another engine");
+  assert.deepEqual([...idSet("S", ["go"], hostedBy("tree-sitter"))], ["go"]);
+});
+
 test("a declaration says which families a reference may reach and whether a file declares its package, and the resolver reads it there", () => {
   assert.deepEqual(reachesOf("kotlin"), ["kotlin", "java"]);
   assert.deepEqual(reachesOf("java"), ["java", "kotlin"]);
   for (const id of ["js", "jsx", "vue", "ruby", "python", "php", "go", "csharp", "rust"]) assert.deepEqual(reachesOf(id), [declOf(id).family], id);
-  for (const id of ["java", "kotlin", "php"]) assert.equal(declaresPackage(id), true, id);
+  for (const id of ["java", "kotlin", "php", "groovy", "scala"]) assert.equal(declaresPackage(id), true, id);
   for (const id of ["js", "ruby", "python", "go", "csharp", "rust"]) assert.equal(declaresPackage(id), false, id);
   assert.throws(() => assertRegistry(LANGUAGES.map((l) => (l.id === "kotlin" ? { ...l, reaches: ["jvm"] } : l))), /kotlin reaches \["jvm"\]/);
   assert.throws(() => assertRegistry(LANGUAGES.map((l) => (l.id === "kotlin" ? { ...l, reaches: [] } : l))), /kotlin reaches/);

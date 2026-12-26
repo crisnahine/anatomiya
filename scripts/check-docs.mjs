@@ -244,7 +244,8 @@ export function readGlossary(text) {
     open = null;
   };
 
-  for (const [i, line] of text.split(/\r?\n/).entries()) {
+  const lines = text.split(/\r?\n/);
+  for (const [i, line] of lines.entries()) {
     // The whole line, so the bold words inside a definition are not entries.
     const named = /^\*\*(.+?)\*\*:\s*$/.exec(line);
     if (named) {
@@ -254,6 +255,10 @@ export function readGlossary(text) {
       open = { name: named[1], body: "", avoid: null, line: i + 1 };
       continue;
     }
+    // Read as no entry at all, one with its definition beside its name left the glossary without a word. Only where a
+    // paragraph opens: a definition's own line may start with a bold word.
+    const joined = !lines[i - 1]?.trim() && /^\*\*([^*]+)\*\*:\s*\S/.exec(line);
+    if (joined) problems.push(`${joined[1]} has its definition on the line of its name, on line ${i + 1}`);
     if (!open) continue;
     if (line.startsWith("_Avoid_:")) {
       open.avoid = line.slice("_Avoid_:".length).trim();
@@ -295,6 +300,11 @@ export function avoidedWords(terms, files) {
   }
   const found = [];
   for (const [rel, text] of files) {
+    // What a source file says is read by parsing it, which a file that holds none of the words is spared.
+    if (rel.endsWith(".mjs")) {
+      const flat = text.replace(/\r?\n\s*(?:\/\/|\/\*\*?|\*(?!\/))?\s*/g, " ");
+      if (!held.some(({ re }) => flat.search(re) !== -1)) continue;
+    }
     const starts = [];
     let joined = "";
     for (const line of (rel.endsWith(".mjs") ? spokenIn(rel, text) : text).split(/\r?\n/)) {
@@ -666,7 +676,7 @@ const HOME_SHAPED = /(?<![\w.-])(?:\/Users|\/home|[A-Za-z]:[\\/]+[Uu]sers)[\\/]+
 const HOME_PATH = /(?<![\w.-])(?:\/Users|\/home|[A-Za-z]:[\\/]+[Uu]sers)[\\/]+[^\s\\/]+/;
 
 // Text this repository ships and does not write, which no rule on house prose reads.
-const THIRD_PARTY = new Set([`${REL.anatomiya}/grammars/LICENSES.md`]);
+const THIRD_PARTY = new Set([`${REL.anatomiya}/grammars/LICENSES.md`, `${REL.anatomiya}/lib/lexical-LICENSES.md`]);
 
 // A changelog is both at once, and exempting it whole was the wider half of the
 // rule than the reason for it: its released sections are the past, and the
@@ -741,12 +751,14 @@ export const READS = [
   `${REL.anatomiya}/bin/anatomiya.mjs`,
   `${REL.anatomiya}/commands`,
   `${REL.anatomiya}/lib/check.mjs`,
+  `${REL.anatomiya}/lib/judge.mjs`,
   `${REL.anatomiya}/lib/verdict.mjs`,
   "docs/how-it-works.md",
   "docs/usage.md",
   "docs/why.md",
   "docs/dimension-intake.md",
   "docs/measurements",
+  "site/index.html",
 ];
 /** A value computed on its first read and kept, so a rule that never asks never pays and the ones that do share one. */
 const once = (fn) => {
@@ -818,6 +830,7 @@ export function context(docs, claim) {
  */
 export const RULES = {
   dimensionCounts,
+  rowTable,
   buildContract,
   gateTable,
   caveatCodes,
@@ -904,6 +917,18 @@ function dimensionCounts({ docs, claim }) {
       `${d.key} has no counterClaim decision, which reads the same as refused`
     );
   }
+}
+
+// --- the table of rows ------------------------------------------------------
+
+/** Section 4 of the walkthrough prints a line for each row read off a tree. The rows read off paths have sections of their own. */
+function rowTable({ docs, claim }) {
+  const rel = "docs/how-it-works.md";
+  const tabled = new Map([...docs.read(rel).matchAll(/^\| `([a-z_]+)` \| (precise|partial) \|/gm)].map((m) => [m[1], m[2]]));
+  for (const d of REGISTRY.filter((row) => row.kind === "tree")) {
+    claim(rel, tabled.get(d.key) === d.precision, `section 4's table says ${tabled.get(d.key) ?? "nothing"} of ${d.key}, which is ${d.precision}`);
+  }
+  for (const key of tabled.keys()) claim(rel, REGISTRY.some((d) => d.key === key), `section 4's table lists ${key}, which no row has`);
 }
 
 // --- the build contract -----------------------------------------------------
@@ -998,8 +1023,8 @@ function caveatCodes({ docs, claim }) {
 // A `${...}` in a reason is any placeholder the row spells, such as N or <area>.
 function severityReasons({ docs, claim }) {
   const walkthroughLines = docs.read("docs/how-it-works.md").split(/\r?\n/);
-  // The ladders sit in `verdict.mjs`; `check.mjs` is read too, so a reason written there as a literal is held as well.
-  const checkSource = `${docs.read(`${REL.anatomiya}/lib/verdict.mjs`)}\n${docs.read(`${REL.anatomiya}/lib/check.mjs`)}`;
+  // The ladders sit in `verdict.mjs`; the judge and the check are read too, so a reason written there as a literal is held as well.
+  const checkSource = ["verdict", "judge", "check"].map((name) => docs.read(`${REL.anatomiya}/lib/${name}.mjs`)).join("\n");
   const reasons = checkSource.matchAll(
     /severity: "(NIT|FIX|MUST-FIX)",\s*reason: (?:"([^"]*)"|`([^`]*)`)/g
   );
@@ -1074,8 +1099,9 @@ function commandSurface({ docs, claim, commands, commandDocs, topDocs }) {
   // green and broke every run of that command. `--help` last is the dry
   // validator: the parser refuses a bad verb or option before it reaches it,
   // and answers with the usage, writing nothing, once everything before it
-  // parsed.
-  const INVOCATION = /node (?:"\$\{CLAUDE_PLUGIN_ROOT\}\/|plugins\/anatomiya\/)bin\/anatomiya\.mjs"?([^`\n]*)/g;
+  // parsed. A command's own approval of its call, `allowed-tools: Bash(... find *)`,
+  // is read as the call it approves.
+  const INVOCATION = /node (?:"\$\{CLAUDE_PLUGIN_ROOT\}\/|plugins\/anatomiya\/)bin\/anatomiya\.mjs"?([^`\n]*?)(?:[ ]\*)?\)?(?=`|$)/gm;
   const parsed = new Map();
   for (const rel of ["README.md", "CONTRIBUTING.md", ...topDocs(), ...commandDocs()]) {
     for (const m of docs.read(rel).matchAll(INVOCATION)) {
@@ -1187,10 +1213,11 @@ function enginesAndGrammars({ docs, claim, deps, rowsRead, commandDocs }) {
     // of the pair it compares, where every other document counts them.
     [`(?:(?:the|all)\\s+)?(${N})\\s+engines\\b`, Object.keys(ENGINES).length, (n) => `the registry declares ${n}`, inRecord],
     [`(${N})\\s+(?:vendored\\s+)?grammar(?:s|\\s+files|\\s+packages)\\b`, hosted, (n) => `the registry routes ${n} languages to tree-sitter`],
+    [`\\b(\\d+)\\s+(?:(?:more|other)\\s+languages|(?:languages\\s+read|more)\\s+as\\s+text)`, hostedBy("lexical").length, (n) => `the registry reads ${n} languages as text`, inRecord],
     [`The registry holds (${N}) declarations`, LANGUAGES.length, (n) => `the registry holds ${n}`],
   ];
   const rowDocs = [...rowsRead().keys()].map((name) => `${DECISIONS_DIR}/${name}.md`);
-  const stating = ["README.md", "docs/usage.md", "SECURITY.md", "CONTRIBUTING.md", "CONTEXT.md", "DECISIONS.md", ...rowDocs, "CHANGELOG.md", "docs/how-it-works.md", `${REL.anatomiya}/README.md`, ...commandDocs()];
+  const stating = ["README.md", "docs/usage.md", "SECURITY.md", "CONTRIBUTING.md", "CONTEXT.md", "DECISIONS.md", ...rowDocs, "CHANGELOG.md", "docs/how-it-works.md", `${REL.anatomiya}/README.md`, `${REL.anatomiya}/bin/anatomiya.mjs`, "docs/assets/pipeline-light.svg", "docs/assets/pipeline-dark.svg", "site/index.html", ...commandDocs()];
   for (const rel of stating) {
     const text = rel === "CHANGELOG.md" ? unreleased(docs.read(rel)) : docs.read(rel);
     for (const [phrasing, held, source, pairsIn] of COUNTS) {

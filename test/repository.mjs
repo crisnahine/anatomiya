@@ -1,12 +1,14 @@
 /**
  * A git repository a test makes, the one way (G22): a scratch directory under
- * the native temp path, `git init` on `main` with signing off, both handed to
- * git through `GIT_CONFIG_COUNT` so the machine's `init.defaultBranch` and
- * `commit.gpgsign` never reach it, and an identity set in the repository so a
- * test may change the author per commit. Removed after the test.
+ * the native temp path, `git init` on `main` with signing off, and an identity
+ * set in the repository so a test may change the author per commit. Removed
+ * after the test.
  *
- * The three settings are the ones `docs/releasing.md` names as having broken
- * CI, so they are decided here and nowhere else. `init.defaultBranch` is read
+ * What a machine's own git settings would change is decided here and nowhere
+ * else, handed to git through `GIT_CONFIG_COUNT`: the branch and signing, which
+ * `docs/releasing.md` names as having broken CI, and a global ignore of
+ * `.claude/`, a refusal to fast-forward and a global hook, which fail tests
+ * on a contributor's machine. `init.defaultBranch` is read
  * by git 2.28 and later; an older git puts the repository on `master`.
  */
 import { execFileSync } from "node:child_process";
@@ -40,7 +42,7 @@ export function repository(t, { prefix = "anatomiya-repo-", branch = "main", ini
   const dir = at ?? mkdtempSync(join(realpathSync.native(tmpdir()), prefix));
   if (at === null) t.after(() => removeTree(dir));
   else mkdirSync(dir, { recursive: true });
-  const env = gitEnv(process.env, [["init.defaultBranch", branch], ["commit.gpgsign", "false"]]);
+  const env = gitEnv(process.env, [["init.defaultBranch", branch], ["commit.gpgsign", "false"], ["core.excludesFile", ""], ["merge.ff", "true"], ["core.hooksPath", ".git/hooks"]]);
   const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "pipe", env }).toString();
   git("init", "-q", ...init);
   const author = (address, as = address.split("@")[0]) => {
